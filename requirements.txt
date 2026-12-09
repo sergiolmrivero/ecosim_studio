@@ -1,0 +1,6 @@
+# EcoSim Studio usa só a biblioteca padrão, mais as dependências do EcoSimpy.
+# Para desenvolvimento: pip install -e .   (instala estas dependências e o comando ecosim-studio)
+EcoSimpy>=0.1.0
+numpy
+pandas
+pyarrow

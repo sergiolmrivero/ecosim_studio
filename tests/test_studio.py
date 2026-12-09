@@ -1,0 +1,220 @@
+"""Tests of EcoSim Studio (standard library unittest; no pytest needed).
+
+    cd apps/ecosim_studio
+    python -m unittest discover -s tests -v
+"""
+import json
+import shutil
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(HERE))
+
+from ecosim_studio import codegen  # noqa: E402
+from ecosim_studio.projects import StudioError, Workspace, clean_model, clean_scenarios, test_distribution  # noqa: E402
+from ecosim_studio.results import Executions  # noqa: E402
+
+OLD_MODEL = {
+    'simulation_name': 'T', 'simulation_parameters': [], 'model_name': 'T',
+    'schedule': [{'schedule_type': 'MixedSchedule', 'schedule_name': 'S'}],
+    'spaces': [{'space_type': 'Market', 'space_name': 'Market', 'has_observer': True}],
+    'agents_classes': ['Firm'],
+    'agents': [{'agent_type': 'Firm', 'agent_prefix': 'Firm', 'agent_spaces': ['Market'],
+                'no_of_agents': 5, 'has_observer': True}],
+}
+OLD_SCENARIOS = {'scenarios': [{
+    'scenario_type': 'Scenario', 'scenario_name': 'S1',
+    'scenario_parameters': [{'parameter_name': 'no_of_runs', 'parameter_value': 2}],
+    'scenario_variables': {'Scenario': [{'var_name': 'g', 'var_type': 'deterministic', 'var_value': 0.1}]},
+    'spaces_init': {'Market': [{'var_name': 'Y_t', 'var_type': 'deterministic', 'var_value': 0, 'observed': True}]},
+    'agents_init': {'Firm': [{'var_name': 'Y_it', 'var_type': 'stochastic',
+                              'var_dist': 'np.random.uniform(1, 2)', 'var_value': 1, 'observed': True}]},
+}]}
+
+
+def wait(executions, project, exec_id, timeout=120):
+    start = time.time()
+    while time.time() - start < timeout:
+        status = executions.status(project, exec_id)
+        if status['state'] not in ('starting', 'running'):
+            return status
+        time.sleep(0.2)
+    raise TimeoutError(exec_id)
+
+
+class FormatTests(unittest.TestCase):
+    def test_old_model_becomes_dict_format_without_repeated_names(self):
+        model = clean_model(OLD_MODEL)
+        self.assertNotIn('agents_classes', model)
+        self.assertEqual(model['schedule'], {'S': {'schedule_type': 'MixedSchedule'}})
+        self.assertEqual(model['agents']['Firm']['agent_spaces'], {'Market': True})
+        self.assertNotIn('agent_prefix', model['agents']['Firm'])
+        self.assertEqual(clean_model(model), model)  # idempotent
+
+    def test_old_scenarios_become_dict_format(self):
+        scenarios = clean_scenarios(OLD_SCENARIOS)
+        s1 = scenarios['scenarios']['S1']
+        self.assertEqual(s1['scenario_parameters'], {'no_of_runs': 2})
+        self.assertEqual(s1['agents_init']['Firm']['Y_it']['var_dist'], 'np.random.uniform(1, 2)')
+        self.assertNotIn('var_name', s1['agents_init']['Firm']['Y_it'])
+        self.assertEqual(clean_scenarios(scenarios), scenarios)
+
+    def test_distribution_test_and_rejections(self):
+        r = test_distribution('np.random.normal(0, 1)', n=500)
+        self.assertEqual(r['n'], 500)
+        self.assertGreater(r['negative_share'], 0.2)
+        for bad in ('__import__("os")', '', 'open("x")'):
+            with self.assertRaises(StudioError):
+                test_distribution(bad)
+
+
+class CodegenTests(unittest.TestCase):
+    def test_skeleton_compiles_and_lists_variables(self):
+        files = codegen.generate(clean_model(OLD_MODEL), clean_scenarios(OLD_SCENARIOS))
+        self.assertEqual(set(files), {'agents/firm.py', 'spaces/market.py',
+                                      'agents/__init__.py', 'spaces/__init__.py'})
+        for path, source in files.items():
+            compile(source, path, 'exec')
+        self.assertIn('class Firm(DiscreteEventAgent)', files['agents/firm.py'])
+        self.assertIn("self.Y_t = self.total(firms, 'Y_it')", files['spaces/market.py'])
+        self.assertIn('scenario.g', files['agents/firm.py'])
+
+    def test_write_project_keeps_existing_files_unless_overwrite(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            files = codegen.generate(clean_model(OLD_MODEL), clean_scenarios(OLD_SCENARIOS))
+            first = codegen.write_files(tmp, files, 'project')
+            self.assertEqual(len(first['written']), 4)
+            second = codegen.write_files(tmp, files, 'project')
+            self.assertEqual(len(second['skipped']), 4)
+            third = codegen.write_files(tmp, files, 'project', overwrite=True)
+            self.assertEqual(len(third['backups']), 4)
+            with self.assertRaises(ValueError):
+                codegen.write_files(tmp, {'../evil.py': ''}, 'project')
+
+
+class EndToEndTests(unittest.TestCase):
+    def test_new_project_runs_and_produces_dashboard_data(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Workspace(tmp)
+            project = ws.create_project('Demo', 'Household', 'Economy')
+            scenarios = project.read_scenarios('scenarios.json')['data']
+            scenarios['scenarios']['Scenario1']['scenario_parameters'].update(no_of_runs=2, no_of_steps=5)
+            project.save_scenarios('scenarios.json', scenarios)
+            self.assertTrue((project.path / '.studio_backups').is_dir())
+
+            executions = Executions(ws)
+            exec_id = executions.start(project, 'model.json', 'scenarios.json', seed=3)
+            status = wait(executions, 'Demo', exec_id)
+            self.assertEqual(status['state'], 'done', status.get('traceback'))
+            self.assertEqual(status['progress'], 1.0)
+
+            summary = executions.summary('Demo', exec_id)
+            kinds = {o['kind']: o for o in summary['observers']}
+            self.assertEqual(kinds['agent']['entities'], 50)
+            self.assertEqual(kinds['agent']['runs'], [0, 1])
+            series = executions.series('Demo', exec_id, kinds['agent']['name'], 'sum')
+            data = series['scenarios']['Scenario1']
+            self.assertEqual(len(data['steps']), 5)
+            self.assertEqual(set(data['runs']), {'0', '1'})
+            dist = executions.distribution('Demo', exec_id, kinds['agent']['name'], 'Y_it', run=0)
+            self.assertEqual(dist['n'], 50)
+            self.assertEqual(sum(dist['counts']), 50)
+            csv = executions.csv('Demo', exec_id, kinds['space']['name'])
+            self.assertTrue(csv.startswith('scenario,run,step'))
+            json.dumps(series, allow_nan=False)  # what the server sends
+
+            listed = executions.list('Demo')
+            self.assertEqual([e['id'] for e in listed], [exec_id])
+            executions.delete('Demo', exec_id)
+            self.assertEqual(executions.list('Demo'), [])
+
+    def test_import_copy_and_bad_paths(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Workspace(Path(tmp) / 'ws')
+            src = ws.create_project('Src')
+            copy = ws.import_project(src.path, 'Copia', 'copy')
+            self.assertTrue((copy.path / 'models' / 'model.json').is_file())
+            with self.assertRaises(StudioError):
+                ws.import_project(src.path, 'Copia', 'copy')
+            with self.assertRaises(StudioError):
+                ws.project('../etc')
+            with self.assertRaises(StudioError):
+                copy.save_model('../x.json', {})
+
+
+class OtherFoldersTests(unittest.TestCase):
+    """Model and scenario files outside models/ and scenarios/."""
+
+    def _layout(self, root):
+        """A project without models/ and scenarios/: files in experiments/ and setup/."""
+        ws = Workspace(Path(root) / 'ws')
+        src = ws.create_project('Base', 'Household', 'Economy')
+        other = Path(root) / 'other_model'
+        for sub in ('agents', 'spaces'):
+            shutil.copytree(src.path / sub, other / sub)
+        model = json.loads((src.path / 'models' / 'model.json').read_text())
+        scenarios = json.loads((src.path / 'scenarios' / 'scenarios.json').read_text())
+        scenarios['scenarios']['Scenario1']['scenario_parameters'].update(no_of_runs=1, no_of_steps=3)
+        (other / 'experiments' / 'v2').mkdir(parents=True)
+        (other / 'setup').mkdir()
+        (other / 'experiments' / 'v2' / 'model.json').write_text(json.dumps(model))
+        (other / 'setup' / 'short.json').write_text(json.dumps(scenarios))
+        (other / 'setup' / 'notes.json').write_text(json.dumps({'not': 'a model'}))
+        (other / 'runs').mkdir()
+        (other / 'runs' / 'ignored.json').write_text(json.dumps(model))
+        return ws, other
+
+    def test_files_found_in_any_folder_and_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ws, other = self._layout(tmp)
+            project = ws.import_project(other, 'Other', 'link')
+            info = project.info()
+            self.assertEqual(info['models'], ['experiments/v2/model.json'])
+            self.assertEqual(info['scenarios'], ['setup/short.json'])
+            self.assertEqual(project.read_model('experiments/v2/model.json')['file'],
+                             'experiments/v2/model.json')
+
+            executions = Executions(ws)
+            exec_id = executions.start(project, 'experiments/v2/model.json', 'setup/short.json', seed=1)
+            status = wait(executions, 'Other', exec_id)
+            self.assertEqual(status['state'], 'done', status.get('traceback'))
+            self.assertEqual(status['model_file'], 'experiments/v2/model.json')
+            config = json.loads((ws.executions_of('Other') / exec_id / 'config_resolved.json').read_text())
+            self.assertEqual(Path(config['paths']['models']), (other / 'experiments' / 'v2').resolve())
+            self.assertEqual(Path(config['paths']['scenarios']), (other / 'setup').resolve())
+
+    def test_save_in_new_folder_and_bad_paths(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ws, other = self._layout(tmp)
+            project = ws.import_project(other, 'Other', 'link')
+            data = project.read_model('experiments/v2/model.json')['data']
+            project.save_model('experiments/v3/model.json', data)
+            self.assertIn('experiments/v3/model.json', project.list_json('models'))
+            project.save_model('experiments/v3/model.json', data)  # backup of the old one
+            self.assertTrue(any('experiments__v3__model.json' in p.name
+                                for p in (other / '.studio_backups').iterdir()))
+            project.save_model('bare.json', data)  # a bare name goes to models/
+            self.assertTrue((other / 'models' / 'bare.json').is_file())
+            for bad in ('../x.json', 'a/../../x.json', '/etc/x.json', 'runs/x.json',
+                        '.hidden/x.json', 'experiments/x.txt'):
+                with self.assertRaises(StudioError, msg=bad):
+                    project.save_model(bad, data)
+            with self.assertRaises(StudioError):
+                Executions(ws).start(project, 'experiments/nope.json', 'setup/short.json')
+
+    def test_folder_without_definitions_is_not_a_project(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Workspace(Path(tmp) / 'ws')
+            empty = Path(tmp) / 'empty'
+            (empty / 'data').mkdir(parents=True)
+            (empty / 'data' / 'x.json').write_text('{"a": 1}')
+            with self.assertRaises(StudioError):
+                ws.import_project(empty, 'Empty', 'link')
+
+
+if __name__ == '__main__':
+    unittest.main()

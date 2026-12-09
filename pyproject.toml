@@ -1,0 +1,66 @@
+[project]
+name = "ecosim-studio"
+dynamic = ["version"]
+description = "Local web interface for EcoSimpy agent-based models: model and scenario forms, code skeletons, simulation runs and results dashboard"
+readme = { file = "README.md", content-type = "text/markdown" }
+license = "GPL-3.0-only"
+license-files = ["LICENSE"]
+requires-python = ">=3.13"
+authors = [
+    { name = "Sergio Rivero", email = "sergiolmrivero@gmail.com" }
+]
+keywords = [
+    "ABM",
+    "agent-based model",
+    "agent-based simulation",
+    "multi-agent",
+    "economics",
+    "economic simulation",
+    "simulation",
+    "dashboard",
+    "EcoSimpy",
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Web Environment",
+    "Intended Audience :: Science/Research",
+    "Intended Audience :: Education",
+    "Natural Language :: Portuguese (Brazilian)",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+    "Topic :: Scientific/Engineering",
+    "Topic :: Scientific/Engineering :: Visualization",
+]
+dependencies = [
+    "EcoSimpy>=0.1.0",
+    "numpy",
+    "pandas",
+    "pyarrow",
+]
+
+[project.scripts]
+ecosim-studio = "ecosim_studio.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/sergiolmrivero/ecosim_studio"
+Documentation = "https://github.com/sergiolmrivero/ecosim_studio#readme"
+Repository = "https://github.com/sergiolmrivero/ecosim_studio"
+"Bug Tracker" = "https://github.com/sergiolmrivero/ecosim_studio/issues"
+
+[build-system]
+requires = ["setuptools>=77.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["ecosim_studio"]
+include-package-data = true
+
+[tool.setuptools.package-data]
+ecosim_studio = ["static/*"]
+
+[tool.setuptools.dynamic]
+version = { attr = "ecosim_studio.__version__" }

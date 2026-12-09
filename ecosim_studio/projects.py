@@ -1,0 +1,469 @@
+"""Projects: discovery, creation, import and the model/scenario files.
+
+A project is an EcoSimpy model directory:
+
+    <project>/
+        config.json          paths used by EcoSimpy (rewritten per execution)
+        models/*.json        model definitions (model.json, ...)
+        scenarios/*.json     scenario definitions (scenarios.json, ...)
+        agents/              python package with the agent classes
+        spaces/              python package with the space classes
+
+Model and scenario files are not limited to ``models/`` and ``scenarios/``:
+any JSON file in a subdirectory of the project (up to MAX_DEPTH levels,
+skipping SKIP_DIRS) is found and classified by its content (a model has
+``agents`` and ``schedule``/``spaces``; a scenarios file has ``scenarios``).
+Files are identified by their POSIX path relative to the project, e.g.
+``models/model.json`` or ``experiments/v2/model.json``. A bare file name
+(``model.json``) still means the file in ``models/`` or ``scenarios/``.
+A folder without ``models/`` and ``scenarios/`` is a project as long as it
+holds at least one model file and one scenarios file.
+
+Projects live in the studio workspace (``<workspace>/projects/<name>``) or
+are registered from another folder (``<workspace>/projects.json``), so an
+existing model can be edited in place.
+
+Model and scenario files are always read through EcoSimpy's normalization
+(old list format or new dict format) and written in the new dict format.
+"""
+import datetime as dt
+import json
+import os
+import re
+import shutil
+from pathlib import Path
+
+import numpy as np
+
+from EcoSimpy import normalize_model_defs, normalize_scenarios_defs
+
+NAME_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$')
+JSON_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}\.json$')
+# one folder or file name of a relative path: no separators, control chars or leading dot
+SEGMENT_RE = re.compile(r'^[^/\\\x00-\x1f.][^/\\\x00-\x1f]{0,119}$')
+KINDS = ('models', 'scenarios')
+DEFAULT_DIRS = {'models': 'models', 'scenarios': 'scenarios'}
+SKIP_DIRS = {'__pycache__', '.git', '.ipynb_checkpoints', 'runs', 'results', 'analisys',
+             '.studio_backups', 'skeleton', 'node_modules', 'venv', '.venv', 'env',
+             'executions', 'site-packages'}
+MAX_DEPTH = 5
+MAX_JSON_BYTES = 20 * 1024 * 1024
+COPY_IGNORE = shutil.ignore_patterns(
+    '__pycache__', '*.pyc', '.git', '.ipynb_checkpoints', 'runs', 'results',
+    'analisys', '*.parquet', '*.csv', '.studio_backups', 'skeleton')
+
+
+class StudioError(Exception):
+    """An error reported to the user (HTTP 400)."""
+
+
+def check_name(name, what='nome'):
+    if not isinstance(name, str) or not NAME_RE.match(name):
+        raise StudioError(f'Invalid {what}: use letters, numbers, _ . - (up to 80 characters)')
+    return name
+
+
+def check_json_name(name):
+    if not isinstance(name, str) or not JSON_RE.match(name):
+        raise StudioError('Invalid file name: use letters, numbers, _ . - and the .json extension')
+    return name
+
+
+class Workspace:
+    """The studio workspace: projects and their executions."""
+
+    def __init__(self, root):
+        self.root = Path(root).resolve()
+        self.projects_dir = self.root / 'projects'
+        self.executions_dir = self.root / 'executions'
+        self.registry_file = self.root / 'projects.json'
+        for folder in (self.projects_dir, self.executions_dir):
+            folder.mkdir(parents=True, exist_ok=True)
+
+    # ------------------------------------------------------------------
+    # registry
+    # ------------------------------------------------------------------
+
+    def _registry(self):
+        if self.registry_file.is_file():
+            return json.loads(self.registry_file.read_text(encoding='utf-8'))
+        return {'external': {}}
+
+    def _save_registry(self, registry):
+        self.registry_file.write_text(json.dumps(registry, indent=2), encoding='utf-8')
+
+    def list_projects(self):
+        projects = []
+        for folder in sorted(self.projects_dir.iterdir()):
+            if is_project(folder):
+                projects.append({'name': folder.name, 'path': str(folder), 'external': False})
+        for name, path in sorted(self._registry().get('external', {}).items()):
+            projects.append({'name': name, 'path': path, 'external': True,
+                             'missing': not is_project(Path(path))})
+        return projects
+
+    def project_path(self, name):
+        check_name(name, 'Projeto')
+        external = self._registry().get('external', {})
+        path = Path(external[name]) if name in external else self.projects_dir / name
+        if not is_project(path):
+            raise StudioError(f'Project {name} not found')
+        return path
+
+    def project(self, name):
+        return Project(name, self.project_path(name))
+
+    # ------------------------------------------------------------------
+    # creation and import
+    # ------------------------------------------------------------------
+
+    def _check_free(self, name):
+        check_name(name, 'Projeto')
+        if (self.projects_dir / name).exists() or name in self._registry().get('external', {}):
+            raise StudioError(f'A project named {name} already exists')
+
+    def create_project(self, name, agent_type='Agent', space_type='Market'):
+        """Create a new runnable project with one agent type and one space."""
+        self._check_free(name)
+        check_name(agent_type, 'Tipo de agente')
+        check_name(space_type, 'Space type')
+        path = self.projects_dir / name
+        for sub in ('models', 'scenarios', 'agents', 'spaces', 'runs', 'results', 'analisys'):
+            (path / sub).mkdir(parents=True)
+        write_config(path)
+        model = default_model(name, agent_type, space_type)
+        scenarios = default_scenarios(agent_type, space_type)
+        project = Project(name, path)
+        project.save_model('model.json', model)
+        project.save_scenarios('scenarios.json', scenarios)
+        from . import codegen
+        files = codegen.generate(project.read_model('model.json')['data'],
+                                 project.read_scenarios('scenarios.json')['data'])
+        codegen.write_files(path, files, target='project', overwrite=True)
+        return project
+
+    def import_project(self, source, name=None, mode='copy'):
+        """Copy a model directory into the workspace, or register it in place."""
+        source = Path(source).expanduser().resolve()
+        if not is_project(source):
+            raise StudioError(f'{source} does not appear to be an EcoSimpy project '
+                              '(no model or scenario files were found)')
+        name = name or source.name
+        self._check_free(name)
+        if mode == 'copy':
+            target = self.projects_dir / name
+            shutil.copytree(source, target, ignore=COPY_IGNORE)
+            for sub in ('runs', 'results', 'analisys'):
+                (target / sub).mkdir(exist_ok=True)
+            if not (target / 'config.json').is_file():
+                write_config(target)
+        elif mode == 'link':
+            registry = self._registry()
+            registry.setdefault('external', {})[name] = str(source)
+            self._save_registry(registry)
+        else:
+            raise StudioError('mode deve ser copy ou link')
+        return self.project(name)
+
+    def remove_link(self, name):
+        registry = self._registry()
+        if name not in registry.get('external', {}):
+            raise StudioError('Only registered (linked) projects can be removed by the application')
+        del registry['external'][name]
+        self._save_registry(registry)
+
+    def executions_of(self, project_name):
+        folder = self.executions_dir / check_name(project_name, 'Projeto')
+        folder.mkdir(parents=True, exist_ok=True)
+        return folder
+
+
+def definition_kind(data):
+    """'models', 'scenarios' or None, from the content of a JSON file."""
+    if not isinstance(data, dict):
+        return None
+    if 'scenarios' in data:
+        return 'scenarios'
+    if 'agents' in data and ('schedule' in data or 'spaces' in data):
+        return 'models'
+    return None
+
+
+def scan_definitions(path):
+    """Model and scenario files of a project folder, as relative POSIX paths.
+
+    Files directly in ``models/`` and ``scenarios/`` are listed as before,
+    whatever their content; anywhere else a JSON file is listed when its
+    content looks like a model or a scenarios definition.
+    """
+    root = Path(path)
+    found = {kind: [] for kind in KINDS}
+    if not root.is_dir():
+        return found
+    resolved_root = root.resolve()
+    for dirpath, dirnames, filenames in os.walk(root):
+        relative_dir = Path(dirpath).relative_to(root)
+        depth = len(relative_dir.parts)
+        dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS
+                             and not d.startswith('.')) if depth < MAX_DEPTH else []
+        legacy = next((kind for kind in KINDS
+                       if relative_dir.parts == (DEFAULT_DIRS[kind],)), None)
+        for name in sorted(filenames):
+            if not name.endswith('.json') or name.startswith('.'):
+                continue
+            relative = (relative_dir / name).as_posix()
+            if legacy:
+                found[legacy].append(relative)
+                continue
+            file = Path(dirpath) / name
+            try:
+                if resolved_root not in file.resolve().parents \
+                        or file.stat().st_size > MAX_JSON_BYTES:
+                    continue
+                kind = definition_kind(json.loads(file.read_text(encoding='utf-8')))
+            except (OSError, ValueError, UnicodeDecodeError):
+                continue
+            if kind:
+                found[kind].append(relative)
+    for kind in KINDS:  # files of the default folder first, then by path
+        prefix = DEFAULT_DIRS[kind] + '/'
+        found[kind].sort(key=lambda p: (not p.startswith(prefix), p.count('/'), p))
+    return found
+
+
+def is_project(path):
+    path = Path(path)
+    if not path.is_dir():
+        return False
+    if (path / 'models').is_dir() and (path / 'scenarios').is_dir():
+        return True
+    found = scan_definitions(path)
+    return bool(found['models']) and bool(found['scenarios'])
+
+
+def write_config(path):
+    path = Path(path)
+    paths = {'app': path, 'runs': path / 'runs', 'results': path / 'results',
+             'analisys': path / 'analisys', 'models': path / 'models',
+             'scenarios': path / 'scenarios'}
+    config = {'Description': 'Configuration file for EcoSimpy simulation',
+              'Version': '0.0.2', 'License': 'GPL-3.0',
+              'paths': {k: str(v) + '/' for k, v in paths.items()}}
+    (path / 'config.json').write_text(json.dumps(config, indent=4), encoding='utf-8')
+
+
+# ----------------------------------------------------------------------
+# clean (new format) definitions
+# ----------------------------------------------------------------------
+
+def clean_model(data):
+    """Normalize a model definition and drop the name fields repeated in keys."""
+    model = normalize_model_defs(data)
+    if not isinstance(model, dict):
+        raise StudioError('O modelo deve ser um objeto JSON')
+    model['schedule'] = {name: {k: v for k, v in d.items() if k != 'schedule_name'}
+                         for name, d in model['schedule'].items()}
+    model['spaces'] = {name: {k: v for k, v in d.items() if k != 'space_name'}
+                       for name, d in model['spaces'].items()}
+    model['agents'] = {name: {k: v for k, v in d.items() if k != 'agent_prefix'}
+                       for name, d in model['agents'].items()}
+    for name, agent in model['agents'].items():
+        try:
+            agent['no_of_agents'] = int(agent.get('no_of_agents', 0))
+        except (TypeError, ValueError):
+            raise StudioError(f'no_of_agents de {name} deve ser um inteiro')
+    return model
+
+
+def _clean_vars(entities):
+    return {entity: {var: {k: v for k, v in d.items() if k != 'var_name'}
+                     for var, d in variables.items()}
+            for entity, variables in entities.items()}
+
+
+def clean_scenarios(data):
+    """Normalize a scenarios definition and drop the repeated var_name fields."""
+    scenarios = normalize_scenarios_defs(data)
+    if not isinstance(scenarios, dict):
+        raise StudioError('The scenario file must be a JSON object')
+    for scenario in scenarios['scenarios'].values():
+        for key in ('scenario_variables', 'spaces_init', 'agents_init'):
+            scenario[key] = _clean_vars(scenario[key])
+    return scenarios
+
+
+def source_format(data, list_keys):
+    """'old' when any of the given top-level entries is still a list."""
+    return 'old' if any(isinstance(data.get(k), list) for k in list_keys) else 'new'
+
+
+class Project:
+    def __init__(self, name, path):
+        self.name = name
+        self.path = Path(path)
+
+    def info(self):
+        found = scan_definitions(self.path)
+        return {'name': self.name, 'path': str(self.path),
+                'models': found['models'], 'scenarios': found['scenarios'],
+                'default_dirs': dict(DEFAULT_DIRS), 'code': self.list_code()}
+
+    def list_json(self, kind):
+        """Relative paths of the model ('models') or scenario ('scenarios') files."""
+        return scan_definitions(self.path)[kind]
+
+    def resolve(self, kind, filename):
+        """Normalize a file reference to a relative POSIX path inside the project.
+
+        A bare name refers to the default folder (``models/``, ``scenarios/``),
+        unless only a file of that name at the project root exists.
+        """
+        if kind not in KINDS:
+            raise StudioError(f'Invalid file type: {kind}')
+        if not isinstance(filename, str) or not filename.strip():
+            raise StudioError('Specify the file (.json)')
+        name = filename.strip().replace('\\', '/')
+        if name.startswith('/') or re.match(r'^[A-Za-z]:', name):
+            raise StudioError('Use a project-relative path, for example models/model.json')
+        parts = [p for p in name.split('/') if p not in ('', '.')]
+        if not parts:
+            raise StudioError('Specify the file (.json)')
+        if len(parts) == 1:
+            in_default = self.path / DEFAULT_DIRS[kind] / parts[0]
+            if in_default.is_file() or not (self.path / parts[0]).is_file():
+                parts.insert(0, DEFAULT_DIRS[kind])
+        for part in parts:
+            if not SEGMENT_RE.match(part):
+                raise StudioError(f'Invalid path: {filename}')
+        if not parts[-1].endswith('.json'):
+            raise StudioError('Invalid file name: use the .json extension')
+        if any(part in SKIP_DIRS for part in parts[:-1]):
+            raise StudioError(f'Directory not allowed for models/scenarios: {filename}')
+        relative = '/'.join(parts)
+        root = self.path.resolve()
+        if root not in (root / relative).resolve().parents:
+            raise StudioError('File outside the project')
+        return relative
+
+    def list_code(self):
+        files = []
+        for sub in ('agents', 'spaces', 'skeleton'):
+            folder = self.path / sub
+            if folder.is_dir():
+                files += sorted(str(p.relative_to(self.path)) for p in folder.rglob('*.py')
+                                if '__pycache__' not in p.parts)
+        return files
+
+    def read_code(self, relative):
+        target = (self.path / relative).resolve()
+        if self.path.resolve() not in target.parents or target.suffix != '.py':
+            raise StudioError('File outside the project')
+        return target.read_text(encoding='utf-8')
+
+    def file_path(self, kind, filename):
+        """Absolute path of an existing model/scenarios file (StudioError if missing)."""
+        path = self.path / self.resolve(kind, filename)
+        if not path.is_file():
+            raise StudioError(f'{self.resolve(kind, filename)} does not exist in the project')
+        return path
+
+    def _read(self, kind, filename):
+        relative = self.resolve(kind, filename)
+        path = self.file_path(kind, relative)
+        try:
+            raw = json.loads(path.read_text(encoding='utf-8'))
+        except (json.JSONDecodeError, UnicodeDecodeError) as error:
+            raise StudioError(f'{relative} is not valid JSON: {error}')
+        if not isinstance(raw, dict):
+            raise StudioError(f'{relative} deve conter um objeto JSON')
+        return relative, raw
+
+    def _write(self, kind, filename, data):
+        relative = self.resolve(kind, filename)
+        path = self.path / relative
+        if path.exists():
+            backups = self.path / '.studio_backups'
+            backups.mkdir(exist_ok=True)
+            stamp = dt.datetime.now().strftime('%Y%m%d_%H%M%S')
+            shutil.copy2(path, backups / f'{stamp}_{kind}_{relative.replace("/", "__")}')
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + '\n', encoding='utf-8')
+        return str(path)
+
+    def read_model(self, filename):
+        relative, raw = self._read('models', filename)
+        return {'file': relative,
+                'format': source_format(raw, ('schedule', 'spaces', 'agents',
+                                              'simulation_parameters')),
+                'data': clean_model(raw)}
+
+    def save_model(self, filename, data):
+        return self._write('models', filename, clean_model(data))
+
+    def read_scenarios(self, filename):
+        relative, raw = self._read('scenarios', filename)
+        fmt = 'old' if isinstance(raw.get('scenarios'), list) else 'new'
+        return {'file': relative, 'format': fmt, 'data': clean_scenarios(raw)}
+
+    def save_scenarios(self, filename, data):
+        return self._write('scenarios', filename, clean_scenarios(data))
+
+
+# ----------------------------------------------------------------------
+# defaults for a new project
+# ----------------------------------------------------------------------
+
+def default_model(name, agent_type, space_type):
+    return {
+        'simulation_name': name[:12],
+        'model_name': name,
+        'simulation_parameters': {},
+        'schedule': {'MySchedule': {'schedule_type': 'MixedSchedule'}},
+        'spaces': {space_type: {'space_type': space_type, 'has_observer': True}},
+        'agents': {agent_type: {'agent_type': agent_type,
+                                'agent_spaces': {space_type: True},
+                                'no_of_agents': 50, 'has_observer': True}},
+    }
+
+
+def default_scenarios(agent_type, space_type):
+    return {'scenarios': {'Scenario1': {
+        'scenario_type': 'Scenario',
+        'scenario_parameters': {'no_of_runs': 3, 'reset_each_run': True,
+                                'step_unit': 'step', 'step_interval': 1,
+                                'no_of_steps': 50},
+        'scenario_variables': {'Scenario': {
+            'growth_rate': {'var_type': 'deterministic', 'var_value': 0.01}}},
+        'spaces_init': {space_type: {
+            'Y_t': {'var_type': 'deterministic', 'var_value': 0.0, 'observed': True}}},
+        'agents_init': {agent_type: {
+            'Y_it': {'var_type': 'stochastic', 'var_dist': 'np.random.uniform(5.0, 15.0)',
+                     'var_value': 10.0, 'observed': True}}},
+    }}}
+
+
+# ----------------------------------------------------------------------
+# distribution test
+# ----------------------------------------------------------------------
+
+def test_distribution(dist, n=2000):
+    """Evaluate a var_dist expression n times the way EcoSimpy does (eval with np)."""
+    if not isinstance(dist, str) or not dist.strip():
+        raise StudioError('Specify the distribution, for example np.random.uniform(0, 1)')
+    if len(dist) > 300 or '__' in dist:
+        raise StudioError('Distribution expression not allowed')
+    namespace = {'__builtins__': {}, 'np': np}
+    try:
+        code = compile(dist, '<var_dist>', 'eval')
+        values = np.array([float(eval(code, namespace)) for _ in range(n)])
+    except Exception as error:  # the message goes back to the form
+        raise StudioError(f'Error evaluating {dist}: {error}')
+    finite = values[np.isfinite(values)]
+    if finite.size == 0:
+        raise StudioError('The distribution generated no finite values')
+    counts, edges = np.histogram(finite, bins=20)
+    return {'n': int(n), 'mean': float(finite.mean()), 'std': float(finite.std()),
+            'min': float(finite.min()), 'max': float(finite.max()),
+            'p05': float(np.percentile(finite, 5)), 'p95': float(np.percentile(finite, 95)),
+            'negative_share': float((finite < 0).mean()),
+            'counts': counts.tolist(), 'edges': edges.tolist()}

@@ -1,0 +1,378 @@
+"""Executions (start, status, cancel) and the dashboard data from parquet files.
+
+The aggregations follow Kaldor_Schumpeter_corrigido.ipynb: agent variables
+are summarized across agents per scenario/run/step (mean by default, or
+sum, median, std, min, max), space variables are one row per
+scenario/run/step, replicas are kept apart and summarized across runs only
+after the per-run aggregation, and distributions are taken across agents
+at one step.
+"""
+import datetime as dt
+import io
+import json
+import math
+import os
+import re
+import shutil
+import subprocess
+import sys
+import threading
+from collections import OrderedDict
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+from .projects import StudioError
+
+KEYS = ['scenario', 'run', 'step']
+# Pseudo-observer: the observed variables of every space observer together,
+# named '<space>.<variable>' (one row per scenario/run/step).
+ALL_SPACES = '__spaces__'
+STATS = ('mean', 'sum', 'median', 'std', 'min', 'max')
+PROGRESS_RE = re.compile(r'Scenario: (\S+) Run nr\.: (\d+):\s+(\d+)%')
+APP_DIR = Path(__file__).resolve().parent.parent
+
+
+def _clean(values):
+    """List of floats with NaN/inf as None (valid JSON)."""
+    out = []
+    for v in values:
+        try:
+            f = float(v)
+        except (TypeError, ValueError):
+            out.append(None)
+            continue
+        out.append(f if math.isfinite(f) else None)
+    return out
+
+
+class Executions:
+    """Start and follow simulation subprocesses of the workspace."""
+
+    def __init__(self, workspace):
+        self.workspace = workspace
+        self.processes = {}
+        self.lock = threading.Lock()
+        self._cache = OrderedDict()
+
+    # ------------------------------------------------------------------
+    # execution lifecycle
+    # ------------------------------------------------------------------
+
+    def start(self, project, model_file, scenarios_file, seed=42, label=''):
+        # relative paths inside the project: models/ and scenarios/ or any other folder
+        model_file = project.resolve('models', model_file)
+        scenarios_file = project.resolve('scenarios', scenarios_file)
+        project.file_path('models', model_file)
+        project.file_path('scenarios', scenarios_file)
+        exec_id = dt.datetime.now().strftime('%Y%m%d_%H%M%S_%f')
+        exec_dir = self.workspace.executions_of(project.name) / exec_id
+        exec_dir.mkdir(parents=True)
+        (exec_dir / 'status.json').write_text(json.dumps({
+            'state': 'starting', 'label': label, 'project': project.name,
+            'model_file': model_file, 'scenarios_file': scenarios_file,
+            'seed': int(seed), 'created': dt.datetime.now().isoformat()}, indent=2),
+            encoding='utf-8')
+        log = open(exec_dir / 'log.txt', 'w', encoding='utf-8')
+        env = dict(os.environ, PYTHONUNBUFFERED='1', PYTHONDONTWRITEBYTECODE='1')
+        process = subprocess.Popen(
+            [sys.executable, '-m', 'ecosim_studio.runner', '--project', str(project.path),
+             '--exec-dir', str(exec_dir), '--model', model_file,
+             '--scenarios', scenarios_file, '--seed', str(int(seed))],
+            cwd=str(APP_DIR), stdout=log, stderr=subprocess.STDOUT, env=env)
+        with self.lock:
+            self.processes[(project.name, exec_id)] = (process, log)
+        return exec_id
+
+    def _dir(self, project_name, exec_id):
+        if not re.match(r'^\d{8}_\d{6}_\d{6}$', exec_id or ''):
+            raise StudioError('Invalid execution')
+        path = self.workspace.executions_of(project_name) / exec_id
+        if not path.is_dir():
+            raise StudioError('Execution not found')
+        return path
+
+    def _poll(self, project_name, exec_id):
+        """Close finished processes; True while the process is alive."""
+        with self.lock:
+            entry = self.processes.get((project_name, exec_id))
+            if entry is None:
+                return False
+            process, log = entry
+            if process.poll() is None:
+                return True
+            log.close()
+            del self.processes[(project_name, exec_id)]
+            return False
+
+    def status(self, project_name, exec_id, log_lines=40):
+        path = self._dir(project_name, exec_id)
+        status = json.loads((path / 'status.json').read_text(encoding='utf-8'))
+        alive = self._poll(project_name, exec_id)
+        if status.get('state') in ('starting', 'running') and not alive:
+            status.update(state='error', error=status.get('error')
+                          or 'O processo terminou sem concluir (interrompido?)')
+        status['id'] = exec_id
+        log_text = (path / 'log.txt').read_text(encoding='utf-8', errors='replace') \
+            if (path / 'log.txt').is_file() else ''
+        status['progress'] = self._progress(log_text, status)
+        lines = [line for line in re.split(r'[\r\n]+', log_text) if line.strip()]
+        compact = []
+        for line in lines:  # keep only the last tqdm refresh of each run
+            if compact and PROGRESS_RE.search(line) and PROGRESS_RE.search(compact[-1]) \
+                    and PROGRESS_RE.search(line).group(1, 2) == PROGRESS_RE.search(compact[-1]).group(1, 2):
+                compact[-1] = line
+            else:
+                compact.append(line)
+        status['log'] = compact[-log_lines:]
+        status['has_results'] = (path / 'metadata.json').is_file()
+        return status
+
+    @staticmethod
+    def _progress(log_text, status):
+        if status.get('state') == 'done':
+            return 1.0
+        total = status.get('total_runs') or 0
+        runs = {}
+        for match in PROGRESS_RE.finditer(log_text):
+            runs[match.group(1, 2)] = int(match.group(3))
+        if not total or not runs:
+            return 0.0
+        done = sum(1 for p in runs.values() if p >= 100)
+        current = [p for p in runs.values() if p < 100]
+        return min(1.0, (done + (current[-1] / 100 if current else 0)) / total)
+
+    def list(self, project_name):
+        folder = self.workspace.executions_of(project_name)
+        items = []
+        for path in sorted(folder.iterdir(), reverse=True):
+            if path.is_dir() and (path / 'status.json').is_file():
+                try:
+                    status = self.status(project_name, path.name, log_lines=0)
+                except (StudioError, json.JSONDecodeError):
+                    continue
+                status.pop('log', None)
+                status.pop('traceback', None)
+                items.append(status)
+        return items
+
+    def cancel(self, project_name, exec_id):
+        self._dir(project_name, exec_id)
+        with self.lock:
+            entry = self.processes.get((project_name, exec_id))
+        if entry is None:
+            raise StudioError('The execution is not running')
+        entry[0].terminate()
+        try:
+            entry[0].wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            entry[0].kill()
+        self._poll(project_name, exec_id)
+        path = self._dir(project_name, exec_id)
+        status = json.loads((path / 'status.json').read_text(encoding='utf-8'))
+        status.update(state='cancelled', finished=dt.datetime.now().isoformat())
+        (path / 'status.json').write_text(json.dumps(status, indent=2), encoding='utf-8')
+
+    def delete(self, project_name, exec_id):
+        path = self._dir(project_name, exec_id)
+        if self._poll(project_name, exec_id):
+            # the runner writes the final state just before its process exits
+            state = json.loads((path / 'status.json').read_text(encoding='utf-8')).get('state')
+            with self.lock:
+                entry = self.processes.get((project_name, exec_id))
+            if entry and state not in ('starting', 'running'):
+                try:
+                    entry[0].wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    pass
+            if self._poll(project_name, exec_id):
+                raise StudioError('Cancel the execution before deleting it')
+        shutil.rmtree(path)
+
+    def label(self, project_name, exec_id, label):
+        path = self._dir(project_name, exec_id)
+        status = json.loads((path / 'status.json').read_text(encoding='utf-8'))
+        status['label'] = str(label)[:120]
+        (path / 'status.json').write_text(json.dumps(status, indent=2), encoding='utf-8')
+
+    # ------------------------------------------------------------------
+    # results
+    # ------------------------------------------------------------------
+
+    def metadata(self, project_name, exec_id):
+        path = self._dir(project_name, exec_id) / 'metadata.json'
+        if not path.is_file():
+            raise StudioError('This execution has no results yet')
+        return json.loads(path.read_text(encoding='utf-8'))
+
+    def _observer(self, project_name, exec_id, observer_name):
+        for observer in self.metadata(project_name, exec_id)['observers']:
+            if observer['name'] == observer_name:
+                return observer
+        raise StudioError(f'Observer {observer_name} not found')
+
+    def _frame(self, observer):
+        path = Path(observer['file'])
+        if not path.is_file():
+            raise StudioError(f'Arquivo de resultados ausente: {path.name}')
+        key = (str(path), path.stat().st_mtime)
+        if key in self._cache:
+            self._cache.move_to_end(key)
+            return self._cache[key]
+        frame = pd.read_parquet(path)
+        self._cache[key] = frame
+        while len(self._cache) > 6:
+            self._cache.popitem(last=False)
+        return frame
+
+    def summary(self, project_name, exec_id):
+        meta = self.metadata(project_name, exec_id)
+        status = self.status(project_name, exec_id, log_lines=0)
+        observers = []
+        for observer in meta['observers']:
+            frame = self._frame(observer)
+            numeric = [v for v in observer['vars']
+                       if v in frame and pd.api.types.is_numeric_dtype(frame[v])]
+            observers.append({
+                'name': observer['name'], 'kind': observer['kind'],
+                'entity': observer['entity'], 'id_column': observer['id_column'],
+                'vars': numeric, 'rows': int(len(frame)),
+                'entities': int(frame[observer['id_column']].nunique())
+                if observer['id_column'] in frame else 0,
+                'scenarios': sorted(frame['scenario'].astype(str).unique().tolist()),
+                'runs': sorted(int(r) for r in frame['run'].unique()),
+                'steps': [int(frame['step'].min()), int(frame['step'].max())]
+                if len(frame) else [0, 0],
+            })
+        spaces = [o for o in observers if o['kind'] == 'space']
+        if len(spaces) > 1:
+            observers.insert(0, {
+                'name': ALL_SPACES, 'kind': 'spaces', 'entity': 'all spaces',
+                'id_column': 'space_name',
+                'vars': [f"{o['entity']}.{v}" for o in spaces for v in o['vars']],
+                'rows': sum(o['rows'] for o in spaces),
+                'entities': sum(o['entities'] for o in spaces),
+                'scenarios': sorted({s for o in spaces for s in o['scenarios']}),
+                'runs': sorted({r for o in spaces for r in o['runs']}),
+                'steps': [min(o['steps'][0] for o in spaces),
+                          max(o['steps'][1] for o in spaces)],
+            })
+        return {'id': exec_id, 'status': status, 'observers': observers,
+                'agents': meta.get('agents', {}), 'model_file': meta.get('model_file'),
+                'scenarios_file': meta.get('scenarios_file'), 'seed': meta.get('seed')}
+
+    def _aggregate(self, observer, frame, stat, variables):
+        if observer['kind'] == 'agent':
+            if stat not in STATS:
+                raise StudioError(f'Invalid statistic: {stat}')
+            return frame.groupby(KEYS, as_index=False)[variables].agg(stat)
+        return frame[KEYS + variables].groupby(KEYS, as_index=False).mean()
+
+    def _spaces_frame(self, project_name, exec_id):
+        """All space observers merged: KEYS + '<space>.<variable>' columns."""
+        merged = None
+        for observer in self.metadata(project_name, exec_id)['observers']:
+            if observer['kind'] != 'space':
+                continue
+            frame = self._frame(observer)
+            names = [v for v in observer['vars']
+                     if v in frame and pd.api.types.is_numeric_dtype(frame[v])]
+            if not names:
+                continue
+            data = self._aggregate(observer, frame, 'mean', names).rename(
+                columns={v: f"{observer['entity']}.{v}" for v in names})
+            merged = data if merged is None else merged.merge(data, on=KEYS, how='outer')
+        if merged is None:
+            raise StudioError('This execution has no space observers')
+        return merged.sort_values(KEYS, ignore_index=True)
+
+    def series(self, project_name, exec_id, observer_name, stat='mean',
+               variables=None, scenario=None):
+        if observer_name == ALL_SPACES:
+            observer = {'kind': 'spaces'}
+            frame = self._spaces_frame(project_name, exec_id)
+            available = [c for c in frame.columns if c not in KEYS]
+        else:
+            observer = self._observer(project_name, exec_id, observer_name)
+            frame = self._frame(observer)
+            available = [v for v in observer['vars']
+                         if v in frame and pd.api.types.is_numeric_dtype(frame[v])]
+        variables = [v for v in (variables or available) if v in available]
+        if scenario:
+            frame = frame[frame['scenario'].astype(str) == scenario]
+        if frame.empty or not variables:
+            return {'observer': observer_name, 'stat': stat, 'scenarios': {}}
+        data = (frame[KEYS + variables] if observer['kind'] == 'spaces'
+                else self._aggregate(observer, frame, stat, variables))
+        result = {}
+        for scenario_name, scenario_data in data.groupby('scenario'):
+            steps = sorted(int(s) for s in scenario_data['step'].unique())
+            runs = {}
+            for run, run_data in scenario_data.groupby('run'):
+                run_data = run_data.set_index('step').reindex(steps)
+                runs[str(int(run))] = {v: _clean(run_data[v].tolist()) for v in variables}
+            across = scenario_data.groupby('step')[variables]
+            mean = across.mean().reindex(steps)
+            std = across.std().reindex(steps)
+            result[str(scenario_name)] = {
+                'steps': steps, 'runs': runs,
+                'mean': {v: _clean(mean[v].tolist()) for v in variables},
+                'std': {v: _clean(std[v].tolist()) for v in variables},
+            }
+        return {'observer': observer_name, 'kind': observer['kind'], 'stat': stat,
+                'variables': variables, 'scenarios': result}
+
+    def distribution(self, project_name, exec_id, observer_name, variable,
+                     step=None, scenario=None, run=None, bins=25):
+        observer = self._observer(project_name, exec_id, observer_name)
+        if observer['kind'] != 'agent':
+            raise StudioError('Distributions are available only for agent observers')
+        frame = self._frame(observer)
+        if variable not in frame:
+            raise StudioError(f'Variable {variable} was not observed')
+        if scenario:
+            frame = frame[frame['scenario'].astype(str) == scenario]
+        if run not in (None, '', 'all'):
+            frame = frame[frame['run'] == int(run)]
+        if frame.empty:
+            raise StudioError('Nenhum dado para este filtro')
+        step = int(frame['step'].max()) if step in (None, '', 'last') else int(step)
+        values = frame.loc[frame['step'] == step, variable].to_numpy(dtype=float)
+        values = values[np.isfinite(values)]
+        if values.size == 0:
+            raise StudioError(f'No finite values for {variable} at period {step}')
+        counts, edges = np.histogram(values, bins=max(1, min(int(bins), 100)))
+        positive = values[values > 0]
+        sorted_values = np.sort(values)
+        n = values.size
+        gini = None
+        if positive.size == n and values.sum() > 0:
+            index = np.arange(1, n + 1)
+            gini = float((2 * index - n - 1).dot(sorted_values) / (n * sorted_values.sum()))
+        total = values.sum()
+        return {
+            'variable': variable, 'step': step, 'n': int(n),
+            'counts': counts.tolist(), 'edges': _clean(edges.tolist()),
+            'mean': float(values.mean()), 'median': float(np.median(values)),
+            'std': float(values.std(ddof=1)) if n > 1 else 0.0,
+            'min': float(values.min()), 'max': float(values.max()),
+            'top_share': float(values.max() / total) if total > 0 and positive.size == n else None,
+            'gini': gini,
+            'steps': [int(frame['step'].min()), int(frame['step'].max())],
+        }
+
+    def csv(self, project_name, exec_id, observer_name, stat='mean', raw=False):
+        if observer_name == ALL_SPACES:
+            buffer = io.StringIO()
+            self._spaces_frame(project_name, exec_id).to_csv(buffer, index=False)
+            return buffer.getvalue()
+        observer = self._observer(project_name, exec_id, observer_name)
+        frame = self._frame(observer)
+        if not raw:
+            variables = [v for v in observer['vars']
+                         if v in frame and pd.api.types.is_numeric_dtype(frame[v])]
+            frame = self._aggregate(observer, frame, stat, variables)
+        buffer = io.StringIO()
+        frame.to_csv(buffer, index=False)
+        return buffer.getvalue()

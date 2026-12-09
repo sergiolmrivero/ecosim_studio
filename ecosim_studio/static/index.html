@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>EcoSim Studio</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">EcoSim Studio</div>
+    <label class="project-picker">
+      <span class="label">Project</span>
+      <select id="project-select" aria-label="Project"></select>
+    </label>
+    <button class="btn ghost" id="btn-new-project" type="button">New project</button>
+    <button class="btn ghost" id="btn-import-project" type="button">Import</button>
+    <span class="spacer"></span>
+    <span class="muted small" id="project-path"></span>
+    <button class="btn ghost icon" id="btn-theme" type="button" title="Toggle light/dark theme" aria-label="Toggle theme">◐</button>
+  </header>
+
+  <nav class="tabs" role="tablist">
+    <button role="tab" data-tab="model" class="active">Model</button>
+    <button role="tab" data-tab="scenarios">Scenarios</button>
+    <button role="tab" data-tab="code">Code</button>
+    <button role="tab" data-tab="run">Execution</button>
+    <button role="tab" data-tab="dashboard">Dashboard</button>
+  </nav>
+
+  <main>
+    <section id="tab-model" class="tab-panel active" role="tabpanel"></section>
+    <section id="tab-scenarios" class="tab-panel" role="tabpanel"></section>
+    <section id="tab-code" class="tab-panel" role="tabpanel"></section>
+    <section id="tab-run" class="tab-panel" role="tabpanel"></section>
+    <section id="tab-dashboard" class="tab-panel viz-root" role="tabpanel"></section>
+    <div id="empty-state" class="empty hidden">
+      <h2>No project</h2>
+      <p>Create a new project or import an EcoSimpy model folder. Model and scenario files can be in <code>models/</code> and <code>scenarios/</code> or in any other project subfolder.</p>
+    </div>
+  </main>
+
+  <dialog id="dlg-new-project">
+    <form method="dialog" class="dialog-form">
+      <h3>New project</h3>
+      <label>Project name <input name="name" required pattern="[A-Za-z0-9][A-Za-z0-9_.\-]*" placeholder="MyModel"></label>
+      <label>First agent type (class) <input name="agent_type" value="Agent" required pattern="[A-Za-z_][A-Za-z0-9_]*"></label>
+      <label>First space type (class) <input name="space_type" value="Market" required pattern="[A-Za-z_][A-Za-z0-9_]*"></label>
+      <p class="muted small">Creates model.json, scenarios.json, and an executable skeleton of agents/ and spaces/.</p>
+      <div class="dialog-actions">
+        <button class="btn ghost" value="cancel" formnovalidate>Cancel</button>
+        <button class="btn primary" value="ok">Create</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-import-project">
+    <form method="dialog" class="dialog-form">
+      <h3>Import EcoSimpy project</h3>
+      <label>Model folder <input name="path" required placeholder="/path/to/models/Kaldor_Schumpeter"></label>
+      <label>Name in Studio (optional) <input name="name" pattern="[A-Za-z0-9][A-Za-z0-9_.\-]*"></label>
+      <fieldset class="radio-row">
+        <legend>Mode</legend>
+        <label><input type="radio" name="mode" value="copy" checked> Copy to workspace</label>
+        <label><input type="radio" name="mode" value="link"> Edit in place (register folder)</label>
+      </fieldset>
+      <p class="muted small">Copy leaves the original intact. Edit in place writes files to the original folder (with backups in .studio_backups/).</p>
+      <div class="dialog-actions">
+        <button class="btn ghost" value="cancel" formnovalidate>Cancel</button>
+        <button class="btn primary" value="ok">Import</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-prompt">
+    <form method="dialog" class="dialog-form">
+      <h3 id="prompt-title"></h3>
+      <label><span id="prompt-label"></span> <input name="value" id="prompt-input"></label>
+      <div class="dialog-actions">
+        <button class="btn ghost" value="cancel" formnovalidate>Cancel</button>
+        <button class="btn primary" value="ok">OK</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-codegen">
+    <form method="dialog" class="dialog-form">
+      <h3>Update agents/ and spaces/ code?</h3>
+      <p class="muted small" id="codegen-intro"></p>
+      <ul class="sync-list" id="codegen-files"></ul>
+      <p class="muted small">Checked files are rewritten (existing ones are first copied to .studio_backups/).
+        Unchecked files are kept and not offered again until the model or scenarios change them again.</p>
+      <div class="dialog-actions">
+        <button class="btn ghost" value="cancel" formnovalidate>Ask me later</button>
+        <button class="btn primary" value="ok">Apply</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toasts" aria-live="polite"></div>
+  <div id="tooltip" class="tooltip hidden" role="status"></div>
+
+  <script src="/static/charts.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>

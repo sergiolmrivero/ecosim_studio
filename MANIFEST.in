@@ -1,0 +1,4 @@
+include LICENSE README.md
+recursive-include ecosim_studio/static *
+recursive-include tests *.py
+global-exclude __pycache__ *.py[cod]
