@@ -140,6 +140,8 @@
     const name = names.includes(wanted) ? wanted : names[0];
     $('#empty-state').classList.toggle('hidden', !!name);
     document.querySelectorAll('.tab-panel').forEach((p) => p.classList.toggle('hidden', !name));
+    document.querySelectorAll('.project-only').forEach((b) => b.classList.toggle('hidden', !name));
+    if (!name) { S.project = null; $('#project-path').textContent = ''; $('#project-path').title = ''; }
     if (name) {
       sel.value = name;
       await openProject(name);
@@ -1165,6 +1167,70 @@
         const p = await api('POST', '/api/projects/import', f);
         toast(`Project ${p.name} imported`);
         await loadProjects(p.name);
+      } catch (e) { fail(e); }
+    });
+
+    const dExp = $('#dlg-export-project');
+    const expForm = dExp.querySelector('form');
+    const exportTarget = () => {
+      const dir = expForm.elements.path.value.trim().replace(/[\\/]+$/, '');
+      const name = expForm.elements.name.value.trim();
+      $('#export-target').textContent = dir && name ? `The copy will be created at ${dir}/${name}` : '';
+    };
+    expForm.addEventListener('input', exportTarget);
+    $('#btn-export-project').addEventListener('click', () => {
+      if (!S.project) return;
+      if ((S.model.dirty || S.scen.dirty) && !window.confirm('There are unsaved changes. The export uses the saved files. Continue?')) return;
+      $('#export-project-name').textContent = S.project;
+      expForm.elements.name.value = S.project;
+      expForm.elements.include_outputs.checked = false;
+      exportTarget();
+      dExp.returnValue = '';
+      dExp.showModal();
+    });
+    dExp.addEventListener('close', async () => {
+      if (dExp.returnValue !== 'ok') return;
+      const f = expForm.elements;
+      try {
+        const r = await api('POST', projectUrl('/export'), {
+          path: f.path.value, name: f.name.value, include_outputs: f.include_outputs.checked,
+        });
+        toast(`Project ${S.project} exported to ${r.path}`);
+      } catch (e) { fail(e); }
+    });
+
+    const dDel = $('#dlg-delete-project');
+    const delForm = dDel.querySelector('form');
+    delForm.elements.confirm.addEventListener('input', () => {
+      $('#delete-project-ok').disabled = delForm.elements.confirm.value !== S.project;
+    });
+    $('#btn-delete-project').addEventListener('click', () => {
+      if (!S.project) return;
+      const project = S.projects.find((p) => p.name === S.project) || {};
+      $('#delete-project-name').textContent = S.project;
+      const what = $('#delete-project-what');
+      what.replaceChildren(...(project.external
+        ? ['The project is removed from the Studio list. Its folder is not deleted: ', h('span', { class: 'path', text: project.path })]
+        : ['The project folder and all its files are deleted. This cannot be undone: ', h('span', { class: 'path', text: project.path })]));
+      $('#delete-project-runs').textContent = String((S.run.executions || []).length);
+      delForm.elements.executions.checked = true;
+      delForm.elements.confirm.value = '';
+      $('#delete-project-ok').disabled = true;
+      dDel.returnValue = '';
+      dDel.showModal();
+    });
+    dDel.addEventListener('close', async () => {
+      if (dDel.returnValue !== 'ok' || delForm.elements.confirm.value !== S.project) return;
+      const name = S.project;
+      try {
+        await api('DELETE', projectUrl(), { executions: delForm.elements.executions.checked });
+        clearTimeout(S.run.timer);
+        S.model.dirty = false;
+        S.scen.dirty = false;
+        S.project = null;
+        localStorage.removeItem('studio.project');
+        toast(`Project ${name} deleted`);
+        await loadProjects();
       } catch (e) { fail(e); }
     });
   }

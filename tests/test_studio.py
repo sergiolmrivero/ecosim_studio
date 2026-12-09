@@ -216,5 +216,118 @@ class OtherFoldersTests(unittest.TestCase):
                 ws.import_project(empty, 'Empty', 'link')
 
 
+class ExportDeleteTests(unittest.TestCase):
+    """Export a project to another folder; delete it from the workspace."""
+
+    def test_export_copies_model_and_retargets_config(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Workspace(Path(tmp) / 'ws')
+            project = ws.create_project('Demo')
+            (project.path / 'runs' / 'out.parquet').write_bytes(b'x')
+            (project.path / 'data').mkdir()
+            (project.path / 'data' / 'input.csv').write_text('a,b\n1,2\n')
+            (project.path / '.studio_backups').mkdir(exist_ok=True)
+            (project.path / 'agents' / '__pycache__').mkdir(exist_ok=True)
+            dest = Path(tmp) / 'dest'
+            dest.mkdir()
+
+            path = Path(project.export(str(dest)))
+            self.assertEqual(path, dest.resolve() / 'Demo')
+            self.assertTrue((path / 'models' / 'model.json').is_file())
+            self.assertTrue((path / 'data' / 'input.csv').is_file())  # model data is kept
+            self.assertTrue((path / 'runs').is_dir())
+            self.assertEqual(list((path / 'runs').iterdir()), [])     # outputs left out
+            self.assertFalse((path / '.studio_backups').exists())
+            self.assertFalse((path / 'agents' / '__pycache__').exists())
+            paths = json.loads((path / 'config.json').read_text())['paths']
+            self.assertTrue(all(v.startswith(str(path)) for v in paths.values()), paths)
+
+            # the copy is a project: it can be imported back
+            again = ws.import_project(path, 'Again', 'link')
+            self.assertIn('models/model.json', again.info()['models'])
+
+            full = Path(project.export(str(dest), 'WithRuns', include_outputs=True))
+            self.assertTrue((full / 'runs' / 'out.parquet').is_file())
+
+            for bad in (('',), ('relative/dir',), (str(dest / 'missing'),), (str(dest),),
+                        (str(project.path),), (str(dest), '../x')):
+                with self.assertRaises(StudioError, msg=bad):
+                    project.export(*bad)
+
+    def test_import_copy_keeps_data_files_and_retargets_config(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Workspace(Path(tmp) / 'ws')
+            src = ws.create_project('Src')
+            outside = Path(tmp) / 'outside'
+            shutil.copytree(src.path, outside)
+            from ecosim_studio.projects import write_config
+            write_config(outside)
+            (outside / 'data').mkdir()
+            (outside / 'data' / 'input.csv').write_text('a,b\n1,2\n')
+            (outside / 'data' / 'prices.parquet').write_bytes(b'x')
+            (outside / 'results' / 'old.csv').write_text('x\n')
+            (outside / 'agents' / '__pycache__').mkdir(exist_ok=True)
+
+            copy = ws.import_project(outside, 'Copied', 'copy')
+            self.assertTrue((copy.path / 'data' / 'input.csv').is_file())
+            self.assertTrue((copy.path / 'data' / 'prices.parquet').is_file())
+            self.assertEqual(list((copy.path / 'results').iterdir()), [])
+            self.assertFalse((copy.path / 'agents' / '__pycache__').exists())
+            paths = json.loads((copy.path / 'config.json').read_text())['paths']
+            self.assertTrue(all(v.startswith(str(copy.path)) for v in paths.values()), paths)
+            # the original is untouched
+            paths = json.loads((outside / 'config.json').read_text())['paths']
+            self.assertTrue(all(v.startswith(str(outside)) for v in paths.values()), paths)
+            # a folder that holds the workspace cannot be copied into it
+            (Path(tmp) / 'models').mkdir()
+            shutil.copy(outside / 'models' / 'model.json', Path(tmp) / 'models')
+            (Path(tmp) / 'scenarios').mkdir()
+            shutil.copy(outside / 'scenarios' / 'scenarios.json', Path(tmp) / 'scenarios')
+            with self.assertRaises(StudioError):
+                ws.import_project(tmp, 'Whole', 'copy')
+
+    def test_delete_workspace_project_and_executions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Workspace(Path(tmp) / 'ws')
+            project = ws.create_project('Demo')
+            (ws.executions_of('Demo') / 'x').mkdir()
+            result = ws.delete_project('Demo')
+            self.assertTrue(result['deleted_folder'])
+            self.assertFalse(project.path.exists())
+            ws.delete_executions('Demo')
+            self.assertFalse((ws.executions_dir / 'Demo').exists())
+            self.assertEqual(ws.list_projects(), [])
+            with self.assertRaises(StudioError):
+                ws.delete_project('Demo')
+            with self.assertRaises(StudioError):
+                ws.delete_project('../etc')
+
+    def test_delete_linked_project_keeps_its_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Workspace(Path(tmp) / 'ws')
+            src = ws.create_project('Src')
+            outside = Path(tmp) / 'outside'
+            shutil.copytree(src.path, outside)
+            ws.import_project(outside, 'Linked', 'link')
+            result = ws.delete_project('Linked')
+            self.assertFalse(result['deleted_folder'])
+            self.assertTrue((outside / 'models' / 'model.json').is_file())
+            self.assertEqual([p['name'] for p in ws.list_projects()], ['Src'])
+
+    def test_running_execution_blocks_deletion(self):
+        from ecosim_studio import server
+        with tempfile.TemporaryDirectory() as tmp:
+            studio = server.Studio(Path(tmp) / 'ws')
+            studio.workspace.create_project('Demo')
+            studio.executions.running = lambda name: ['20260101_000000_000000']
+            with self.assertRaises(StudioError):
+                server.delete_project(studio, {}, {}, 'Demo')
+            self.assertTrue((studio.workspace.projects_dir / 'Demo').is_dir())
+            del studio.executions.running
+            result = server.delete_project(studio, {}, {'executions': False}, 'Demo')
+            self.assertTrue(result['deleted_folder'])
+            self.assertFalse(result['deleted_executions'])
+
+
 if __name__ == '__main__':
     unittest.main()

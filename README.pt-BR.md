@@ -65,6 +65,20 @@ ecosim-studio --link ../../models/Kaldor_Schumpeter
 ```
 
 As mesmas opções existem nos botões **New project** e **Import** da interface.
+A cópia traz o modelo e seus arquivos de dados (CSV, parquet, ...), mas não o conteúdo de `runs/`,
+`results/` e `analisys/`, nem caches, `.git`, ambientes virtuais e `.studio_backups/`; o
+`config.json` dela passa a apontar para a cópia.
+
+O botão **Export** copia o projeto atual para uma pasta que você escolhe (um caminho absoluto), por
+exemplo para compartilhá-lo ou guardá-lo fora do workspace. A cópia deixa de fora caches, `.git`,
+ambientes virtuais e `.studio_backups/`; o conteúdo de `runs/`, `results/` e `analisys/` só é copiado
+se você pedir. O `config.json` passa a apontar para a nova pasta, então a cópia pode ser importada de
+novo com **Import**.
+
+O botão **Delete** remove o projeto atual, depois que você digita o nome dele para confirmar. Num
+projeto do workspace (criado ou copiado), a pasta é apagada. Num projeto editado no lugar (`--link`),
+ele só sai da lista: a pasta não é tocada. As execuções do projeto também são apagadas, a menos que
+você desmarque essa opção. Um projeto com uma execução em andamento não pode ser excluído.
 
 Opções do `ecosim-studio` (as mesmas do `run_studio.py`):
 

@@ -67,6 +67,20 @@ ecosim-studio --link ../../models/Kaldor_Schumpeter
 ```
 
 The same options are available from the **New project** and **Import** buttons of the interface.
+A copy brings the model and its data files (CSV, parquet, ...), but not the contents of `runs/`,
+`results/` and `analisys/`, nor caches, `.git`, virtual environments and `.studio_backups/`; its
+`config.json` is updated to point to the copy.
+
+The **Export** button copies the current project to a folder you choose (an absolute path), for
+example to share it or to keep it outside the workspace. The copy leaves out caches, `.git`, virtual
+environments and `.studio_backups/`; the contents of `runs/`, `results/` and `analisys/` are copied
+only if you ask. `config.json` is updated to point to the new folder, so the copy can be imported
+again with **Import**.
+
+The **Delete** button removes the current project, after you type its name to confirm. For a project
+of the workspace (created or copied), its folder is deleted. For a project edited in place
+(`--link`), it is only removed from the list: its folder is not touched. Its executions are deleted
+too unless you uncheck that option. A project with a running execution cannot be deleted.
 
 `ecosim-studio` options (the same as `run_studio.py`):
 

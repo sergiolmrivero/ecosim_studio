@@ -65,6 +65,28 @@ def project_info(studio, q, body, project):
     return studio.workspace.project(project).info()
 
 
+@route('DELETE', '/api/projects/<project>')
+def delete_project(studio, q, body, project):
+    """Delete a workspace project's folder, or unregister a linked project.
+
+    Body: {"executions": true} also deletes the project's executions (default).
+    """
+    if studio.executions.running(project):
+        raise StudioError('Cancel the running executions of this project before deleting it')
+    result = studio.workspace.delete_project(project)
+    if body.get('executions', True):
+        studio.workspace.delete_executions(project)
+    result['deleted_executions'] = bool(body.get('executions', True))
+    return result
+
+
+@route('POST', '/api/projects/<project>/export')
+def export_project(studio, q, body, project):
+    path = studio.workspace.project(project).export(
+        body.get('path', ''), body.get('name') or None, bool(body.get('include_outputs')))
+    return {'path': path}
+
+
 @route('DELETE', '/api/projects/<project>/link')
 def remove_link(studio, q, body, project):
     studio.workspace.remove_link(project)

@@ -48,9 +48,11 @@ SKIP_DIRS = {'__pycache__', '.git', '.ipynb_checkpoints', 'runs', 'results', 'an
              'executions', 'site-packages'}
 MAX_DEPTH = 5
 MAX_JSON_BYTES = 20 * 1024 * 1024
+# copies of a project (import, export) keep the model and its data files as they
+# are; the run outputs of the project root are copied only on request
 COPY_IGNORE = shutil.ignore_patterns(
-    '__pycache__', '*.pyc', '.git', '.ipynb_checkpoints', 'runs', 'results',
-    'analisys', '*.parquet', '*.csv', '.studio_backups', 'skeleton')
+    '__pycache__', '*.pyc', '.git', '.ipynb_checkpoints', '.studio_backups', 'venv', '.venv')
+OUTPUT_DIRS = ('runs', 'results', 'analisys')
 
 
 class StudioError(Exception):
@@ -152,11 +154,9 @@ class Workspace:
         self._check_free(name)
         if mode == 'copy':
             target = self.projects_dir / name
-            shutil.copytree(source, target, ignore=COPY_IGNORE)
-            for sub in ('runs', 'results', 'analisys'):
+            copy_project(source, target)
+            for sub in OUTPUT_DIRS:
                 (target / sub).mkdir(exist_ok=True)
-            if not (target / 'config.json').is_file():
-                write_config(target)
         elif mode == 'link':
             registry = self._registry()
             registry.setdefault('external', {})[name] = str(source)
@@ -171,6 +171,34 @@ class Workspace:
             raise StudioError('Only registered (linked) projects can be removed by the application')
         del registry['external'][name]
         self._save_registry(registry)
+
+    def delete_project(self, name):
+        """Remove a project from the workspace.
+
+        A project of the workspace (created or copied) has its folder deleted.
+        A registered (linked) project is only unregistered: its folder, which
+        lives outside the workspace, is never touched.
+        """
+        check_name(name, 'Projeto')
+        registry = self._registry()
+        external = registry.get('external', {})
+        if name in external:
+            path = external.pop(name)
+            self._save_registry(registry)
+            return {'name': name, 'path': path, 'deleted_folder': False}
+        path = self.projects_dir / name
+        if path.is_symlink():
+            path.unlink()
+        elif path.is_dir():
+            shutil.rmtree(path)
+        else:
+            raise StudioError(f'Project {name} not found')
+        return {'name': name, 'path': str(path), 'deleted_folder': True}
+
+    def delete_executions(self, project_name):
+        folder = self.executions_dir / check_name(project_name, 'Projeto')
+        if folder.is_dir():
+            shutil.rmtree(folder)
 
     def executions_of(self, project_name):
         folder = self.executions_dir / check_name(project_name, 'Projeto')
@@ -252,6 +280,54 @@ def write_config(path):
     (path / 'config.json').write_text(json.dumps(config, indent=4), encoding='utf-8')
 
 
+def copy_project(source, target, include_outputs=False):
+    """Copy a project folder to ``target`` (which must not exist).
+
+    Leaves out COPY_IGNORE and, unless ``include_outputs``, the contents of
+    the OUTPUT_DIRS of the project root (the empty folders are kept). Data
+    files elsewhere (CSV, parquet, ...) are copied. The paths of
+    ``config.json`` that pointed into ``source`` are moved to ``target``.
+    """
+    source, target = Path(source).resolve(), Path(target).resolve()
+    if source == target or source in target.parents:
+        raise StudioError('The copy cannot be inside the project folder')
+
+    def ignore(folder, names):
+        skip = set(COPY_IGNORE(folder, names))
+        if not include_outputs and Path(folder).resolve() == source:
+            skip.update(n for n in names if n in OUTPUT_DIRS)
+        return skip
+
+    # symlinks are followed, so the copy stands on its own
+    shutil.copytree(source, target, ignore=ignore, ignore_dangling_symlinks=True)
+    for sub in OUTPUT_DIRS:
+        if (source / sub).is_dir():
+            (target / sub).mkdir(exist_ok=True)
+    retarget_config(target, source)
+
+
+def retarget_config(target, source):
+    """Point the paths of ``target/config.json`` that were inside ``source`` to ``target``."""
+    target, source = Path(target), str(Path(source))
+    file = target / 'config.json'
+    if not file.is_file():
+        write_config(target)
+        return
+    try:
+        config = json.loads(file.read_text(encoding='utf-8'))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return
+    paths = config.get('paths') if isinstance(config, dict) else None
+    if not isinstance(paths, dict):
+        return
+    for key, value in paths.items():
+        if isinstance(value, str) and (value.rstrip('/\\') == source
+                                       or value.startswith(source + '/')
+                                       or value.startswith(source + os.sep)):
+            paths[key] = str(target) + value[len(source):]
+    file.write_text(json.dumps(config, indent=4), encoding='utf-8')
+
+
 # ----------------------------------------------------------------------
 # clean (new format) definitions
 # ----------------------------------------------------------------------
@@ -301,6 +377,32 @@ class Project:
     def __init__(self, name, path):
         self.name = name
         self.path = Path(path)
+
+    def export(self, destination, name=None, include_outputs=False):
+        """Copy the project to ``<destination>/<name>``; returns the new path.
+
+        The copy leaves out caches, ``.git``, virtual environments and
+        ``.studio_backups/``, and, unless ``include_outputs``, the contents of
+        ``runs/``, ``results/`` and ``analisys/`` (the empty folders are kept).
+        The absolute paths of ``config.json`` are moved to the new folder.
+        """
+        if not isinstance(destination, str) or not destination.strip():
+            raise StudioError('Specify the destination folder')
+        parent = Path(destination.strip()).expanduser()
+        if not parent.is_absolute():
+            raise StudioError('The destination folder must be an absolute path')
+        parent = parent.resolve()
+        if not parent.is_dir():
+            raise StudioError(f'Destination folder {parent} does not exist')
+        target = parent / check_name(name or self.name, 'Nome')
+        if target.exists():
+            raise StudioError(f'{target} already exists')
+        source = self.path.resolve()
+        if source == target or source in target.parents:
+            raise StudioError('The destination cannot be inside the project')
+
+        copy_project(source, target, include_outputs)
+        return str(target)
 
     def info(self):
         found = scan_definitions(self.path)

@@ -15,6 +15,8 @@
     </label>
     <button class="btn ghost" id="btn-new-project" type="button">New project</button>
     <button class="btn ghost" id="btn-import-project" type="button">Import</button>
+    <button class="btn ghost project-only" id="btn-export-project" type="button">Export</button>
+    <button class="btn ghost danger project-only" id="btn-delete-project" type="button">Delete</button>
     <span class="spacer"></span>
     <span class="muted small" id="project-path"></span>
     <button class="btn ghost icon" id="btn-theme" type="button" title="Toggle light/dark theme" aria-label="Toggle theme">◐</button>
@@ -64,10 +66,38 @@
         <label><input type="radio" name="mode" value="copy" checked> Copy to workspace</label>
         <label><input type="radio" name="mode" value="link"> Edit in place (register folder)</label>
       </fieldset>
-      <p class="muted small">Copy leaves the original intact. Edit in place writes files to the original folder (with backups in .studio_backups/).</p>
+      <p class="muted small">Copy leaves the original intact; it brings the model and its data files, but not the run outputs in runs/, results/ and analisys/. Edit in place writes files to the original folder (with backups in .studio_backups/).</p>
       <div class="dialog-actions">
         <button class="btn ghost" value="cancel" formnovalidate>Cancel</button>
         <button class="btn primary" value="ok">Import</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-export-project">
+    <form method="dialog" class="dialog-form">
+      <h3>Export project <span id="export-project-name"></span></h3>
+      <label>Destination folder <input name="path" required placeholder="/path/to/folder"></label>
+      <label>Name of the exported folder <input name="name" required pattern="[A-Za-z0-9][A-Za-z0-9_.\-]*"></label>
+      <label class="check"><input type="checkbox" name="include_outputs"> Include run outputs (runs/, results/, analisys/)</label>
+      <p class="muted small" id="export-target"></p>
+      <p class="muted small">Copies the saved files of the project. Caches, .git, virtual environments and .studio_backups/ are left out, and config.json is updated to the new folder. The copy can be imported back with Import.</p>
+      <div class="dialog-actions">
+        <button class="btn ghost" value="cancel" formnovalidate>Cancel</button>
+        <button class="btn primary" value="ok">Export</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-delete-project">
+    <form method="dialog" class="dialog-form">
+      <h3>Delete project <span id="delete-project-name"></span>?</h3>
+      <p class="small" id="delete-project-what"></p>
+      <label class="check"><input type="checkbox" name="executions" checked> <span>Also delete its executions (<span id="delete-project-runs">0</span>)</span></label>
+      <label>Type the project name to confirm <input name="confirm" autocomplete="off" required></label>
+      <div class="dialog-actions">
+        <button class="btn ghost" value="cancel" formnovalidate>Cancel</button>
+        <button class="btn primary danger-fill" value="ok" id="delete-project-ok" disabled>Delete</button>
       </div>
     </form>
   </dialog>

@@ -157,6 +157,12 @@ class Executions:
                 items.append(status)
         return items
 
+    def running(self, project_name):
+        """Ids of the executions of a project whose process is still alive."""
+        with self.lock:
+            keys = [key for key in self.processes if key[0] == project_name]
+        return [key[1] for key in keys if self._poll(*key)]
+
     def cancel(self, project_name, exec_id):
         self._dir(project_name, exec_id)
         with self.lock:
