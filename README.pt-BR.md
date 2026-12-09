@@ -1,5 +1,10 @@
 # EcoSim Studio
 
+[![PyPI](https://img.shields.io/pypi/v/ecosim-studio)](https://pypi.org/project/ecosim-studio/)
+[![Python](https://img.shields.io/pypi/pyversions/ecosim-studio)](https://pypi.org/project/ecosim-studio/)
+[![Tests](https://github.com/sergiolmrivero/ecosim_studio/actions/workflows/tests.yml/badge.svg)](https://github.com/sergiolmrivero/ecosim_studio/actions/workflows/tests.yml)
+[![License: GPL-3.0](https://img.shields.io/pypi/l/ecosim-studio)](https://github.com/sergiolmrivero/ecosim_studio/blob/main/LICENSE)
+
 *[English](README.md) | Português*
 
 Aplicação web local para modelos [EcoSimpy](https://pypi.org/project/EcoSimpy/). Permite:
