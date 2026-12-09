@@ -1,0 +1,150 @@
+# EcoSim Studio
+
+*[English](README.md) | Português*
+
+Aplicação web local para modelos [EcoSimpy](https://pypi.org/project/EcoSimpy/). Permite:
+
+1. **Modelo e Cenários**: definir em formulários o `model.json` e os `scenarios.json`, lê-los e
+   atualizá-los. Os dois formatos são aceitos: o antigo (listas) e o novo (dicionários). O
+   arquivo é sempre gravado no formato novo, com cópia de segurança em `.studio_backups/`.
+2. **Código**: gerar, a partir do modelo e dos cenários, um esqueleto de `agents/` e `spaces/`. É
+   uma classe `DiscreteEventAgent` por tipo de agente e uma `Space` por tipo de espaço, com as
+   variáveis e os parâmetros listados. O esqueleto já executa.
+3. **Execução e Dashboard**: executar o modelo, como no `execute_model.py`, e explorar os
+   resultados, como no `Kaldor_Schumpeter_corrigido.ipynb`:
+   - séries por período com uma linha por réplica e a média das réplicas;
+   - média, soma ou outra estatística entre os agentes;
+   - variáveis dos espaços;
+   - distribuição entre agentes num período (histograma, Gini, maior participação);
+   - CSV agregado ou bruto.
+
+Usa só a biblioteca padrão do Python, mais o que o EcoSimpy já exige: numpy, pandas e pyarrow.
+Não há framework web nem etapa de build.
+
+## Instalar
+
+```bash
+pip install ecosim-studio        # instala também o EcoSimpy, numpy, pandas e pyarrow
+```
+
+## Executar
+
+```bash
+ecosim-studio --open             # http://127.0.0.1:8765, workspace em ./workspace
+# ou
+python -m ecosim_studio --open
+```
+
+O workspace (projetos e execuções) fica na pasta `workspace/` do diretório atual; use
+`--workspace` para escolher outro lugar.
+
+### A partir do código-fonte
+
+```bash
+git clone https://github.com/sergiolmrivero/ecosim_studio.git
+cd ecosim_studio
+pip install -e .                 # modo editável: ecosim-studio passa a usar este código
+# ou, sem instalar:
+pip install -r requirements.txt
+python run_studio.py --open      # workspace em ./workspace, ao lado do run_studio.py
+```
+
+Para trazer um modelo existente:
+
+```bash
+# copia o projeto para o workspace (o original não é alterado)
+ecosim-studio --import ../../models/Kaldor_Schumpeter
+
+# ou edita a pasta original no lugar (cópias de segurança em .studio_backups/)
+ecosim-studio --link ../../models/Kaldor_Schumpeter
+```
+
+As mesmas opções existem nos botões **New project** e **Import** da interface.
+
+Opções do `ecosim-studio` (as mesmas do `run_studio.py`):
+
+| opção | padrão | descrição |
+|---|---|---|
+| `--port` | 8765 | porta HTTP |
+| `--host` | 127.0.0.1 | só aceita conexões locais; a API grava arquivos e executa código do modelo |
+| `--workspace` | `./workspace` | onde ficam os projetos copiados e as execuções |
+| `--version` | | mostra a versão |
+| `--import DIR` / `--link DIR` | | importa um projeto (cópia ou no lugar) |
+| `--name` | nome da pasta | nome do projeto importado |
+| `--open` | | abre o navegador |
+
+## Estrutura
+
+```
+ecosim_studio/
+├── pyproject.toml         metadados do pacote (PyPI: ecosim-studio)
+├── run_studio.py          executa a partir do código-fonte, sem instalar
+├── ecosim_studio/
+│   ├── cli.py             comando ecosim-studio / python -m ecosim_studio
+│   ├── server.py          servidor HTTP (http.server) + rotas da API JSON
+│   ├── projects.py        projetos, leitura/gravação de model.json e scenarios.json,
+│   │                      teste de distribuições (var_dist)
+│   ├── codegen.py         geração dos esqueletos agents/ e spaces/
+│   ├── runner.py          executa uma simulação num subprocesso
+│   ├── results.py         execuções (início, estado, cancelamento) e dados do dashboard
+│   └── static/            index.html, app.css, app.js, charts.js (SVG, sem dependências)
+├── tests/test_studio.py   python -m unittest discover -s tests -v
+└── workspace/             criado na primeira execução
+    ├── projects/<nome>/   projetos copiados ou criados aqui
+    ├── projects.json      projetos registrados no lugar (--link)
+    └── executions/<projeto>/<AAAAMMDD_HHMMSS_micros>/
+        ├── status.json, log.txt, metadata.json, config_resolved.json
+        └── runs/*.parquet  um arquivo por observador
+```
+
+Um **projeto** é uma pasta de modelo EcoSimpy com `agents/` e `spaces/`, igual a
+`models/Kaldor_Schumpeter`. Os arquivos de modelo e de cenários **não precisam estar em `models/` e
+`scenarios/`**. A aplicação procura arquivos `.json` em qualquer subpasta do projeto, até 5 níveis,
+e os classifica pelo conteúdo:
+
+- **modelo**: tem `agents` e `schedule` ou `spaces`;
+- **cenários**: tem `scenarios`.
+
+Os arquivos que estão direto em `models/` e `scenarios/` são sempre listados, como antes. A busca
+ignora `runs/`, `results/`, `analisys/`, `skeleton/`, `.studio_backups/`, ambientes virtuais e
+pastas ocultas. Uma pasta sem `models/` e `scenarios/` também é aceita como projeto, desde que tenha
+pelo menos um arquivo de modelo e um de cenários.
+
+Cada arquivo é identificado pelo caminho relativo ao projeto, por exemplo
+`experimentos/v2/model.json`. É esse caminho que aparece nos seletores e que se digita em
+*Save as* e *New file*; as subpastas que faltarem são criadas. Um nome sem pasta
+(`model.json`) continua indicando `models/` ou `scenarios/`. Ao executar, o `config_resolved.json`
+aponta `paths.models` e `paths.scenarios` para a pasta de cada arquivo escolhido.
+
+Cada **execução** roda em um processo separado. Isso garante que os pacotes `agents` e `spaces`
+sejam importados de novo a cada vez e que o servidor siga respondendo durante a simulação. Como no
+notebook, a execução:
+
+- grava um `config_resolved.json` que aponta `runs/`, `results/` e `analisys/` para a pasta da
+  execução, sem tocar no projeto, e `models`/`scenarios` para as pastas dos arquivos escolhidos;
+- fixa as sementes do numpy, do `random`, de `sim.random` e de `sim.shock_seed`;
+- registra em `metadata.json` os observadores e seus parquets.
+
+## Notas
+
+- **Distribuições (`var_dist`)**: o botão *Test* avalia a expressão 2000 vezes com
+  `np` disponível, como o EcoSimpy faz, e mostra média, desvio, faixa e a parcela de negativos.
+  O teste serve para pegar, por exemplo, uma `np.random.normal(1.55, 1.0)` que gera γ negativo.
+- **Esqueleto**: por padrão vai para `skeleton/` dentro do projeto e não substitui o código do
+  modelo. Gravado em `agents/`/`spaces/`, mantém os arquivos que já existem, a menos que você
+  marque *Overwrite*; nesse caso faz uma cópia em `.studio_backups/` antes.
+- **Dashboard**: séries de agentes são agregadas por cenário, réplica e período antes da média
+  entre réplicas, como no notebook. A tabela de cada gráfico mostra os mesmos valores sem
+  precisar passar o mouse.
+
+## Publicar uma nova versão no PyPI
+
+1. Atualize `__version__` em `ecosim_studio/__init__.py`.
+2. Faça commit e push, e crie uma *release* no GitHub com a tag `vX.Y.Z`.
+3. O workflow `.github/workflows/publish.yml` gera o sdist e o wheel e publica no PyPI.
+
+Para testar localmente: `python -m build && python -m twine check dist/*`.
+
+## Licença
+
+GPL-3.0-only, como o EcoSimpy. Veja [LICENSE](LICENSE).
