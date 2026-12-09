@@ -548,6 +548,48 @@ def default_scenarios(agent_type, space_type):
 # distribution test
 # ----------------------------------------------------------------------
 
+# var_dist templates offered in the scenario forms. EcoSimpy evaluates var_dist
+# with numpy's legacy np.random module (so np.random.randint, not the
+# Generator's integers). Keyword arguments make each value editable by name;
+# each draw must return one value, so there is no size argument.
+DISTRIBUTIONS = [
+    {'key': 'normal', 'group': 'Continuous', 'label': 'Normal (Gaussian)',
+     'template': 'np.random.normal(loc=0.0, scale=1.0)',
+     'help': 'loc: mean, scale: standard deviation'},
+    {'key': 'uniform', 'group': 'Continuous', 'label': 'Uniform',
+     'template': 'np.random.uniform(low=0.0, high=1.0)',
+     'help': 'low: minimum (inclusive), high: maximum (exclusive)'},
+    {'key': 'exponential', 'group': 'Continuous', 'label': 'Exponential',
+     'template': 'np.random.exponential(scale=1.0)',
+     'help': 'scale: mean, the inverse of the rate (1/λ)'},
+    {'key': 'lognormal', 'group': 'Continuous', 'label': 'Log-normal',
+     'template': 'np.random.lognormal(mean=0.0, sigma=1.0)',
+     'help': 'mean, sigma: mean and standard deviation of the underlying normal'},
+    {'key': 'beta', 'group': 'Continuous', 'label': 'Beta',
+     'template': 'np.random.beta(a=2.0, b=2.0)',
+     'help': 'a (α > 0), b (β > 0); values in [0, 1], e.g. proportions'},
+    {'key': 'gamma', 'group': 'Continuous', 'label': 'Gamma',
+     'template': 'np.random.gamma(shape=2.0, scale=1.0)',
+     'help': 'shape (k > 0), scale (θ > 0); mean = shape × scale'},
+    {'key': 'binomial', 'group': 'Discrete', 'label': 'Binomial',
+     'template': 'np.random.binomial(n=10, p=0.5)',
+     'help': 'n: trials, p: probability of success'},
+    {'key': 'poisson', 'group': 'Discrete', 'label': 'Poisson',
+     'template': 'np.random.poisson(lam=1.0)',
+     'help': 'lam: expected number of events (λ)'},
+    {'key': 'randint', 'group': 'Discrete', 'label': 'Uniform integers',
+     'template': 'np.random.randint(low=1, high=7)',
+     'help': 'low: minimum (inclusive), high: maximum (exclusive)'},
+    {'key': 'multinomial', 'group': 'Discrete', 'label': 'Multinomial',
+     'template': 'np.random.multinomial(n=10, pvals=[0.2, 0.3, 0.5])',
+     'help': 'n: trials, pvals: probability of each category (sum 1). '
+             'Returns a vector of counts, one per category, not a single number'},
+    {'key': 'choice', 'group': 'Discrete', 'label': 'Custom discrete (choice)',
+     'template': 'np.random.choice(a=[1, 2, 3], p=[0.2, 0.3, 0.5])',
+     'help': 'a: list of values, p: probability of each value (sum 1)'},
+]
+
+
 def test_distribution(dist, n=2000):
     """Evaluate a var_dist expression n times the way EcoSimpy does (eval with np)."""
     if not isinstance(dist, str) or not dist.strip():
@@ -557,9 +599,12 @@ def test_distribution(dist, n=2000):
     namespace = {'__builtins__': {}, 'np': np}
     try:
         code = compile(dist, '<var_dist>', 'eval')
-        values = np.array([float(eval(code, namespace)) for _ in range(n)])
+        draws = [np.asarray(eval(code, namespace), dtype=float).ravel() for _ in range(n)]
     except Exception as error:  # the message goes back to the form
         raise StudioError(f'Error evaluating {dist}: {error}')
+    # a vector distribution (multinomial) gives several values per draw
+    vector_length = max(d.size for d in draws)
+    values = np.concatenate(draws)
     finite = values[np.isfinite(values)]
     if finite.size == 0:
         raise StudioError('The distribution generated no finite values')
@@ -568,4 +613,5 @@ def test_distribution(dist, n=2000):
             'min': float(finite.min()), 'max': float(finite.max()),
             'p05': float(np.percentile(finite, 5)), 'p95': float(np.percentile(finite, 95)),
             'negative_share': float((finite < 0).mean()),
-            'counts': counts.tolist(), 'edges': edges.tolist()}
+            'counts': counts.tolist(), 'edges': edges.tolist(),
+            'vector_length': int(vector_length) if vector_length > 1 else None}

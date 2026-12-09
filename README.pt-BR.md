@@ -146,7 +146,12 @@ notebook, a execução:
 
 ## Notas
 
-- **Distribuições (`var_dist`)**: o botão *Test* avalia a expressão 2000 vezes com
+- **Distribuições (`var_dist`)**: numa variável estocástica, escolha uma distribuição na lista ao
+  lado da expressão: normal, uniforme, exponencial, log-normal, beta, gama (contínuas) ou binomial,
+  Poisson, inteiros uniformes, multinomial, choice (discretas). O campo é preenchido com a expressão
+  e os argumentos nomeados, por exemplo `np.random.gamma(shape=2.0, scale=1.0)`; edite os valores
+  ali mesmo, ou escreva qualquer outra expressão (*Custom expression*). Passar o mouse sobre o campo
+  mostra o significado de cada parâmetro. A multinomial devolve um vetor, não um número. O botão *Test* avalia a expressão 2000 vezes com
   `np` disponível, como o EcoSimpy faz, e mostra média, desvio, faixa e a parcela de negativos.
   O teste serve para pegar, por exemplo, uma `np.random.normal(1.55, 1.0)` que gera γ negativo.
 - **Esqueleto**: por padrão vai para `skeleton/` dentro do projeto e não substitui o código do

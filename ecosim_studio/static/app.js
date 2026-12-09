@@ -104,7 +104,7 @@
   // state
   // ------------------------------------------------------------------
   const S = {
-    projects: [], project: null, info: null,
+    projects: [], project: null, info: null, distributions: [],
     model: { file: null, data: null, format: null, dirty: false, json: false },
     scen: { file: null, data: null, format: null, dirty: false, json: false, current: null, filters: {} },
     code: { files: [], preview: null, target: 'skeleton', overwrite: false, model: null, scenarios: null },
@@ -575,15 +575,62 @@
       const r = await api('POST', '/api/distribution', { dist });
       const fmt = Charts.fmt;
       const spark = h('span', { style: 'display:inline-block;vertical-align:middle;margin-right:10px' });
-      cell.replaceChildren(spark,
+      // replaceChildren would write null as the text "null"
+      cell.replaceChildren(...[spark,
         h('span', { class: 'small', text: `${r.n} draws · mean ${fmt(r.mean)} · sd ${fmt(r.std)} · min ${fmt(r.min)} · max ${fmt(r.max)} · 5%–95%: ${fmt(r.p05)} to ${fmt(r.p95)}` }),
         r.negative_share > 0 ? h('span', { class: 'warn-inline', text: ` · ${Math.round(r.negative_share * 1000) / 10}% negative` }) : null,
-        h('button', { class: 'btn ghost small', type: 'button', text: 'Close', on: { click: () => testRow.remove() } }));
+        r.vector_length ? h('span', { class: 'warn-inline', text: ` · each draw is a vector of ${r.vector_length} values, not one number (statistics over all of them)` }) : null,
+        h('button', { class: 'btn ghost small', type: 'button', text: 'Close', on: { click: () => testRow.remove() } })].filter(Boolean));
       Charts.sparkHistogram(spark, r.counts);
     } catch (e) {
       cell.replaceChildren(h('span', { class: 'warn-inline', text: e.message }),
         h('button', { class: 'btn ghost small', type: 'button', text: 'Close', on: { click: () => testRow.remove() } }));
     }
+  }
+
+  // ------------------------------------------------------------------
+  // var_dist: list of distributions (from /api/distributions) + free expression
+  // ------------------------------------------------------------------
+  const DEFAULT_DIST = 'np.random.uniform(low=0.0, high=1.0)';
+  const CUSTOM_DIST_HELP = 'Any expression evaluated with np (numpy), e.g. 0.5 + np.random.normal(0.0, 0.1)';
+
+  function distributionOf(expr) {
+    const m = /^\s*np\.random\.(\w+)\s*\(/.exec(expr || '');
+    return (m && S.distributions.find((d) => d.key === m[1])) || null;
+  }
+
+  /** Select of the known distributions, kept in step with the expression input. */
+  function distPicker(input, v, name) {
+    const node = h('select', { class: 'dist-picker', 'aria-label': `Distribution type of ${name}`, disabled: input.disabled });
+    const groups = [...new Set(S.distributions.map((d) => d.group))];
+    groups.forEach((g) => node.appendChild(h('optgroup', { label: g },
+      S.distributions.filter((d) => d.group === g).map((d) => h('option', { value: d.key, text: d.label })))));
+    node.appendChild(h('option', { value: 'custom', text: 'Custom expression' }));
+    const sync = () => {
+      const d = distributionOf(input.value);
+      node.value = d ? d.key : 'custom';
+      input.title = d ? `${d.label}: ${d.help}` : CUSTOM_DIST_HELP;
+      node.title = input.title;
+    };
+    node.addEventListener('change', () => {
+      const d = S.distributions.find((x) => x.key === node.value);
+      if (d) {
+        v.var_dist = d.template;
+        input.value = d.template;
+        markDirty('scen');
+        // put the cursor on the values, ready to edit
+        input.focus();
+        const open = d.template.indexOf('(') + 1;
+        input.setSelectionRange(open, d.template.length - 1);
+      } else {
+        input.focus();
+      }
+      sync();
+    });
+    input.addEventListener('input', sync);
+    node.sync = sync;
+    sync();
+    return node;
   }
 
   /** Variables table of one entity: vars = {name: {var_type, var_dist, var_value, observed}} */
@@ -598,8 +645,9 @@
     const rows = [];
     Object.entries(vars).forEach(([name, v]) => {
       const dist = h('input', { value: v.var_dist || '', class: 'mono', disabled: v.var_type !== 'stochastic',
-        placeholder: v.var_type === 'stochastic' ? 'np.random.uniform(0, 1)' : '', 'aria-label': `Distribution of ${name}`,
+        placeholder: v.var_type === 'stochastic' ? DEFAULT_DIST : '', 'aria-label': `Distribution of ${name}`,
         on: { input: (e) => { v.var_dist = e.target.value; markDirty('scen'); } } });
+      const picker = distPicker(dist, v, name);
       const testBtn = h('button', { class: 'btn ghost small', type: 'button', text: 'Test', disabled: v.var_type !== 'stochastic',
         title: 'Draw 2000 values from the distribution', on: { click: () => testDistribution(v.var_dist, row, cols) } });
       const row = h('tr', { 'data-name': name.toLowerCase() },
@@ -610,12 +658,13 @@
         } } })),
         h('td', { style: 'width:140px' }, select([['deterministic', 'deterministic'], ['stochastic', 'stochastic']], v.var_type || 'deterministic', (t) => {
           v.var_type = t;
-          if (t === 'stochastic' && !v.var_dist) { v.var_dist = 'np.random.uniform(0.0, 1.0)'; dist.value = v.var_dist; }
-          dist.disabled = t !== 'stochastic'; testBtn.disabled = t !== 'stochastic';
-          dist.placeholder = t === 'stochastic' ? 'np.random.uniform(0, 1)' : '';
+          if (t === 'stochastic' && !v.var_dist) { v.var_dist = DEFAULT_DIST; dist.value = v.var_dist; }
+          dist.disabled = t !== 'stochastic'; testBtn.disabled = t !== 'stochastic'; picker.disabled = t !== 'stochastic';
+          dist.placeholder = t === 'stochastic' ? DEFAULT_DIST : '';
+          picker.sync();
           markDirty('scen');
         }, { 'aria-label': `Tipo de ${name}` })),
-        h('td', {}, dist),
+        h('td', {}, h('div', { class: 'dist-cell' }, picker, dist)),
         h('td', { style: 'width:150px' }, h('input', { value: showValue(v.var_value), 'aria-label': `Value of ${name}`,
           title: 'deterministic: value used; stochastic: reference value', on: { input: (e) => { v.var_value = parseValue(e.target.value); markDirty('scen'); } } })),
         observedCol ? h('td', { class: 'col-narrow', style: 'text-align:center' }, h('input', { type: 'checkbox', checked: !!v.observed,
@@ -1258,10 +1307,13 @@
       const tab = location.hash.slice(1);
       if (document.getElementById(`tab-${tab}`)) switchTab(tab);
     });
-    loadProjects().then(() => {
-      const tab = location.hash.slice(1);
-      if (tab && tab !== 'model' && document.getElementById(`tab-${tab}`)) switchTab(tab);
-    }).catch(fail);
+    api('GET', '/api/distributions').then((d) => { S.distributions = d.distributions; })
+      .catch(() => {})
+      .then(() => loadProjects())
+      .then(() => {
+        const tab = location.hash.slice(1);
+        if (tab && tab !== 'model' && document.getElementById(`tab-${tab}`)) switchTab(tab);
+      }).catch(fail);
   }
 
   init();

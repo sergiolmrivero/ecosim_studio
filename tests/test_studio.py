@@ -15,7 +15,8 @@ HERE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(HERE))
 
 from ecosim_studio import codegen  # noqa: E402
-from ecosim_studio.projects import StudioError, Workspace, clean_model, clean_scenarios, test_distribution  # noqa: E402
+from ecosim_studio.projects import (DISTRIBUTIONS, StudioError, Workspace, clean_model,  # noqa: E402
+                                    clean_scenarios, test_distribution)
 from ecosim_studio.results import Executions  # noqa: E402
 
 OLD_MODEL = {
@@ -70,6 +71,21 @@ class FormatTests(unittest.TestCase):
         for bad in ('__import__("os")', '', 'open("x")'):
             with self.assertRaises(StudioError):
                 test_distribution(bad)
+
+
+    def test_listed_distributions_evaluate(self):
+        keys = [d['key'] for d in DISTRIBUTIONS]
+        self.assertEqual(len(keys), len(set(keys)))
+        for d in DISTRIBUTIONS:
+            self.assertTrue(d['template'].startswith(f"np.random.{d['key']}("), d)
+            self.assertIn(d['group'], ('Continuous', 'Discrete'))
+            r = test_distribution(d['template'], n=200)
+            if d['key'] == 'multinomial':
+                self.assertEqual(r['vector_length'], 3)
+            else:
+                self.assertIsNone(r['vector_length'], d['key'])
+        self.assertGreaterEqual(test_distribution('np.random.randint(low=1, high=7)', n=500)['min'], 1)
+        self.assertLessEqual(test_distribution('np.random.randint(low=1, high=7)', n=500)['max'], 6)
 
 
 class CodegenTests(unittest.TestCase):

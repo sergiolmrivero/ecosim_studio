@@ -149,7 +149,12 @@ notebook, an execution:
 
 ## Notes
 
-- **Distributions (`var_dist`)**: the *Test* button evaluates the expression 2000 times with `np`
+- **Distributions (`var_dist`)**: for a stochastic variable, pick a distribution from the list
+  next to the expression: normal, uniform, exponential, log-normal, beta, gamma (continuous) or
+  binomial, Poisson, uniform integers, multinomial, choice (discrete). The field is filled with
+  the expression and named arguments, e.g. `np.random.gamma(shape=2.0, scale=1.0)`; edit the values
+  in place, or write any other expression (*Custom expression*). Hovering the field shows what each
+  parameter means. Multinomial returns a vector, not a single number. The *Test* button evaluates the expression 2000 times with `np`
   available, as EcoSimpy does, and shows the mean, standard deviation, range and share of negative
   values. It catches, for example, an `np.random.normal(1.55, 1.0)` that yields a negative γ.
 - **Skeleton**: by default it goes to `skeleton/` inside the project and does not replace the model

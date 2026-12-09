@@ -13,7 +13,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
 from . import codegen
-from .projects import StudioError, Workspace, test_distribution
+from .projects import DISTRIBUTIONS, StudioError, Workspace, test_distribution
 from .results import Executions
 
 STATIC = Path(__file__).resolve().parent / 'static'
@@ -119,6 +119,11 @@ def save_scenarios(studio, q, body, project):
     p = studio.workspace.project(project)
     path = p.save_scenarios(body.get('file'), body.get('data'))
     return {'saved': path, **p.read_scenarios(body.get('file'))}
+
+
+@route('GET', '/api/distributions')
+def list_distributions(studio, q, body):
+    return {'distributions': DISTRIBUTIONS}
 
 
 @route('POST', '/api/distribution')

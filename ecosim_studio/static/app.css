@@ -193,6 +193,9 @@ table.data th {
 }
 table.data td { padding: 3px 6px; border-bottom: 1px solid var(--grid); vertical-align: middle; }
 table.data td input[type=text], table.data td input:not([type]), table.data td input[type=number], table.data td select { width: 100%; }
+table.data td .dist-cell { display: flex; gap: 6px; align-items: center; min-width: 380px; }
+table.data td .dist-cell select { width: auto; flex: 0 0 auto; max-width: 190px; }
+table.data td .dist-cell input { flex: 1 1 auto; }
 table.data tr.active td { background: var(--series-1-wash); }
 table.data tr.test-row td { border-bottom: 1px solid var(--grid); background: var(--surface-2); }
 table.data .num { text-align: right; font-variant-numeric: tabular-nums; }
