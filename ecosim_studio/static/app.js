@@ -178,8 +178,14 @@
     return path.includes('/') ? path : `${dir}/${path}`;
   }
 
+  /** Reread the project folders (model/scenario files, code). A new file that is
+   * open but not saved yet stays in its list. */
   async function refreshInfo() {
-    S.info = await api('GET', projectUrl());
+    const info = await api('GET', projectUrl());
+    [[S.model, 'models'], [S.scen, 'scenarios']].forEach(([st, key]) => {
+      if (st.dirty && st.file && !info[key].includes(st.file)) info[key].push(st.file);
+    });
+    S.info = info;
   }
 
   // ------------------------------------------------------------------
@@ -360,7 +366,8 @@
         if (name) fresh(defFilePath(kind, name));
       } } }),
       h('button', { class: 'btn ghost', type: 'button', text: 'Reload', disabled: !st.file,
-        on: { click: () => { if (confirmDiscard(kind)) load(st.file).catch(fail); } } }),
+        title: 'Reread the file and the list of files of the project',
+        on: { click: () => { if (confirmDiscard(kind)) refreshInfo().then(() => load(st.file)).catch(fail); } } }),
       h('label', { class: 'group' }, h('input', { type: 'checkbox', checked: st.json, on: { change: (e) => {
         st.json = e.target.checked; render(kind);
       } } }), 'Edit JSON'),
@@ -915,7 +922,14 @@
           on: { input: (e) => { r.seed = e.target.value; } } })),
         h('label', { class: 'field' }, h('span', { text: 'Label (optional)' }), h('input', { value: r.label, placeholder: 'e.g. calibration g_a',
           on: { input: (e) => { r.label = e.target.value; } } })),
-        h('button', { class: 'btn primary', type: 'button', text: 'Run', disabled: !r.model || !r.scenarios, on: { click: startRun } })),
+        h('button', { class: 'btn primary', type: 'button', text: 'Run', disabled: !r.model || !r.scenarios, on: { click: startRun } }),
+        h('button', { class: 'btn ghost', type: 'button', text: 'Refresh files',
+          title: 'Reread the project folders for model and scenario files', on: { click: () => {
+            refreshInfo().then(() => {
+              renderRun();
+              toast(`${S.info.models.length} model and ${S.info.scenarios.length} scenario files found`);
+            }).catch(fail);
+          } } })),
       unsaved,
       h('p', { class: 'muted small', text: 'Each execution runs in a separate process using EcoSimpy from the server virtual environment (like execute_model.py) and writes observer parquets to a dedicated workspace folder; the project is not changed.' })));
 
@@ -993,9 +1007,19 @@
     document.querySelectorAll('.tab-panel').forEach((p) => p.classList.toggle('active', p.id === `tab-${name}`));
     Charts.hideTooltip();
     if (name === 'code') renderCode();
-    if (name === 'run') refreshExecutions().catch(fail);
+    if (name === 'run' && S.project) refreshInfo().then(() => { renderRun(); return refreshExecutions(); }).catch(fail);
     if (name === 'dashboard') renderDashboard();
-    if (name === 'scenarios') renderScenarios();
+    if (name === 'model') refreshFileTab('model');
+    if (name === 'scenarios') refreshFileTab('scen');
+  }
+
+  /** Show the current file list on the Model/Scenarios tab. In JSON mode only the
+   * file toolbar is replaced: the text being edited is not applied yet. */
+  function refreshFileTab(kind) {
+    if (!S.info) return;
+    const toolbar = $(`#tab-${kind === 'model' ? 'model' : 'scenarios'} > .toolbar`);
+    if (S[kind].json && toolbar) toolbar.replaceWith(fileToolbar(kind));
+    else render(kind);
   }
 
   async function openDashboard(id) {

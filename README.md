@@ -67,6 +67,9 @@ ecosim-studio --link ../../models/Kaldor_Schumpeter
 ```
 
 The same options are available from the **New project** and **Import** buttons of the interface.
+The file lists are read again when you open the **Execution** tab, with the **Refresh files**
+button there and with **Reload** on the Model and Scenarios tabs, so files added to the project
+folders outside the Studio show up without reopening the project.
 A copy brings the model and its data files (CSV, parquet, ...), but not the contents of `runs/`,
 `results/` and `analisys/`, nor caches, `.git`, virtual environments and `.studio_backups/`; its
 `config.json` is updated to point to the copy.
@@ -106,6 +109,7 @@ ecosim_studio/
 │   ├── projects.py        projects, reading/writing model.json and scenarios.json,
 │   │                      distribution test (var_dist)
 │   ├── codegen.py         generation of the agents/ and spaces/ skeletons
+│   ├── codegen_templates.json  text of the skeletons (code lines, comments, messages)
 │   ├── runner.py          runs one simulation in a subprocess
 │   ├── results.py         executions (start, status, cancel) and dashboard data
 │   └── static/            index.html, app.css, app.js, charts.js (SVG, no dependencies)
@@ -126,7 +130,10 @@ levels deep, and classifies them by content:
 - **model**: has `agents` and either `schedule` or `spaces`;
 - **scenarios**: has `scenarios`.
 
-Files directly in `models/` and `scenarios/` are always listed. The search skips `runs/`,
+This also holds in `models/` and `scenarios/`: a scenarios file saved in `models/` is listed with
+the scenarios, and a JSON that is neither (e.g. `parameters.json`) is not listed. A JSON in those
+two folders that cannot be parsed is still listed by its folder, so it can be opened and fixed.
+Files of each kind's default folder come first. The search skips `runs/`,
 `results/`, `analisys/`, `skeleton/`, `.studio_backups/`, virtual environments and hidden folders. A
 folder without `models/` and `scenarios/` is also accepted as a project, as long as it has at least
 one model file and one scenarios file.
@@ -160,6 +167,11 @@ notebook, an execution:
 - **Skeleton**: by default it goes to `skeleton/` inside the project and does not replace the model
   code. When written to `agents/`/`spaces/`, existing files are kept unless you check *Overwrite*;
   in that case they are backed up to `.studio_backups/` first.
+- **Text of the skeletons**: every line, comment and message of the generated code is in
+  `ecosim_studio/codegen_templates.json`, with `${name}` fields filled by `codegen.py`; its
+  `_about` and `_fields` entries explain the format and the names each line can use. Editing a text
+  there needs no change in `codegen.py` and takes effect on the next generation. A template that
+  would produce invalid Python is refused with the file and line, so broken code is never written.
 - **Dashboard**: agent series are aggregated by scenario, run and period before the mean across
   runs, as in the notebook. The table under each chart shows the same values without hovering.
 

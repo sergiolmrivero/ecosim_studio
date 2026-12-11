@@ -1,4 +1,5 @@
 include LICENSE README.md README.pt-BR.md
 recursive-include ecosim_studio/static *
+include ecosim_studio/codegen_templates.json
 recursive-include tests *.py
 global-exclude __pycache__ *.py[cod]

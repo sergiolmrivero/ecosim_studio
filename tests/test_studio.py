@@ -4,6 +4,7 @@
     python -m unittest discover -s tests -v
 """
 import json
+import re
 import shutil
 import sys
 import tempfile
@@ -110,6 +111,82 @@ class CodegenTests(unittest.TestCase):
             self.assertEqual(len(third['backups']), 4)
             with self.assertRaises(ValueError):
                 codegen.write_files(tmp, {'../evil.py': ''}, 'project')
+
+
+class CodegenTemplateTests(unittest.TestCase):
+    """The text of the skeletons comes from codegen_templates.json."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.file = Path(self.tmp.name) / 'codegen_templates.json'
+        self.templates = json.loads(codegen.TEMPLATES_FILE.read_text(encoding='utf-8'))
+        self.original = codegen.TEMPLATES_FILE
+
+    def tearDown(self):
+        codegen.TEMPLATES_FILE = self.original
+        self.tmp.cleanup()
+
+    def use(self, templates):
+        self.file.write_text(json.dumps(templates), encoding='utf-8')
+        codegen.TEMPLATES_FILE = self.file
+
+    def generate(self):
+        return codegen.generate(clean_model(OLD_MODEL), clean_scenarios(OLD_SCENARIOS))
+
+    def test_messages_change_without_code_change(self):
+        t = self.templates
+        t['variable']['observed_mark'] = ' [observed]'
+        t['files']['agent']['blocks']['observed']['lines'] = ['', '        # TODO: update ${items}']
+        t['files']['agent']['blocks']['observed']['item'] = ['self.${name}']
+        t['files']['space']['lines'].insert(1, '# Model ${model_name}, space ${space_type}')
+        self.use(t)
+        files = self.generate()
+        firm = files['agents/firm.py']
+        self.assertIn('Y_it: stochastic, np.random.uniform(1, 2) [observed]', firm)
+        self.assertIn('        # TODO: update self.Y_it\n', firm)
+        self.assertIn('# Model T, space Market\n', files['spaces/market.py'])
+        for path, source in files.items():
+            compile(source, path, 'exec')
+
+    def test_optional_line_and_variants(self):
+        files = self.generate()
+        market = files['spaces/market.py']
+        self.assertIn('# observed variables from Firm: Y_it', market)       # optional line kept
+        self.assertIn("# self.Y_t = self.total(firms, 'Y_it')", market)   # 'aggregated' variant
+        t = self.templates
+        t['files']['space']['blocks']['observed']['item']['aggregated'] = ['        # sum of ${source_repr}']
+        self.use(t)
+        self.assertIn("        # sum of 'Y_it'\n", self.generate()['spaces/market.py'])
+
+    def test_stamp_and_date_format_are_ignored_by_the_hash(self):
+        t = self.templates
+        t['stamp'] = 'Made by the Studio [${date}] for review'
+        t['date_format'] = '%d/%m/%Y %H:%M:%S'
+        self.use(t)
+        source = self.generate()['agents/firm.py']
+        self.assertRegex(source, r'Made by the Studio \[\d{2}/\d{2}/\d{4} \d{2}:\d{2}:\d{2}\] for review')
+        other = re.sub(r'\d{2}/\d{2}/\d{4} \d{2}:\d{2}:\d{2}', '01/01/2000 00:00:00', source)
+        self.assertNotEqual(source, other)
+        self.assertEqual(codegen._hash(source), codegen._hash(other))
+
+    def test_errors_name_the_entry(self):
+        t = self.templates
+        t['files']['agent']['blocks']['parameters']['item'] = ['self.${nome}']
+        self.use(t)
+        with self.assertRaisesRegex(codegen.TemplateError, r'files\.agent\.blocks\.parameters.*\$\{nome\}'):
+            codegen.generate(clean_model(OLD_MODEL), clean_scenarios({'scenarios': {'S1': {
+                'agents_init': {'Firm': {'k': {'var_type': 'deterministic', 'var_value': 1}}}}}}))
+        del t['stamp']
+        self.use(t)
+        with self.assertRaisesRegex(codegen.TemplateError, 'stamp'):
+            self.generate()
+
+    def test_templates_that_break_python_are_refused(self):
+        t = self.templates
+        t['files']['agent']['blocks']['observed']['lines'][2] = 'self.${items}'
+        self.use(t)
+        with self.assertRaisesRegex(codegen.TemplateError, r'invalid Python in agents/firm\.py, line \d+'):
+            self.generate()
 
 
 class EndToEndTests(unittest.TestCase):
@@ -221,6 +298,33 @@ class OtherFoldersTests(unittest.TestCase):
                     project.save_model(bad, data)
             with self.assertRaises(StudioError):
                 Executions(ws).start(project, 'experiments/nope.json', 'setup/short.json')
+
+    def test_default_folders_are_classified_by_content(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Workspace(Path(tmp) / 'ws')
+            project = ws.create_project('Demo')
+            models, scen = project.path / 'models', project.path / 'scenarios'
+            shutil.copy(scen / 'scenarios.json', models / 'misplaced_scenarios.json')
+            shutil.copy(models / 'model.json', scen / 'misplaced_model.json')
+            (models / 'parameters.json').write_text('{"alpha": 0.3}')
+            (models / 'broken.json').write_text('{"agents": ')
+            info = project.info()
+            self.assertEqual(info['models'], ['models/broken.json', 'models/model.json',
+                                              'scenarios/misplaced_model.json'])
+            # files of the kind's default folder come first
+            self.assertEqual(info['scenarios'], ['scenarios/scenarios.json',
+                                                 'models/misplaced_scenarios.json'])
+            # a broken file is listed so it can be opened; reading says what is wrong
+            with self.assertRaises(StudioError):
+                project.read_model('models/broken.json')
+            # files in the "other" default folder run like any other
+            ex = Executions(ws)
+            sc = project.read_scenarios('models/misplaced_scenarios.json')['data']
+            sc['scenarios']['Scenario1']['scenario_parameters'].update(no_of_runs=1, no_of_steps=2)
+            project.save_scenarios('models/misplaced_scenarios.json', sc)
+            exec_id = ex.start(project, 'scenarios/misplaced_model.json', 'models/misplaced_scenarios.json', seed=1)
+            status = wait(ex, 'Demo', exec_id)
+            self.assertEqual(status['state'], 'done', status.get('traceback'))
 
     def test_folder_without_definitions_is_not_a_project(self):
         with tempfile.TemporaryDirectory() as tmp:

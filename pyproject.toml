@@ -60,7 +60,7 @@ packages = ["ecosim_studio"]
 include-package-data = true
 
 [tool.setuptools.package-data]
-ecosim_studio = ["static/*"]
+ecosim_studio = ["static/*", "codegen_templates.json"]
 
 [tool.setuptools.dynamic]
 version = { attr = "ecosim_studio.__version__" }

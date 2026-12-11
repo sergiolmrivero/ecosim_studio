@@ -65,6 +65,9 @@ ecosim-studio --link ../../models/Kaldor_Schumpeter
 ```
 
 As mesmas opções existem nos botões **New project** e **Import** da interface.
+As listas de arquivos são relidas ao abrir a aba **Execution**, pelo botão **Refresh files** dessa
+aba e pelo **Reload** das abas Model e Scenarios, então arquivos criados nas pastas do projeto fora
+do Studio aparecem sem reabrir o projeto.
 A cópia traz o modelo e seus arquivos de dados (CSV, parquet, ...), mas não o conteúdo de `runs/`,
 `results/` e `analisys/`, nem caches, `.git`, ambientes virtuais e `.studio_backups/`; o
 `config.json` dela passa a apontar para a cópia.
@@ -104,6 +107,7 @@ ecosim_studio/
 │   ├── projects.py        projetos, leitura/gravação de model.json e scenarios.json,
 │   │                      teste de distribuições (var_dist)
 │   ├── codegen.py         geração dos esqueletos agents/ e spaces/
+│   ├── codegen_templates.json  texto dos esqueletos (linhas de código, comentários, mensagens)
 │   ├── runner.py          executa uma simulação num subprocesso
 │   ├── results.py         execuções (início, estado, cancelamento) e dados do dashboard
 │   └── static/            index.html, app.css, app.js, charts.js (SVG, sem dependências)
@@ -124,7 +128,10 @@ e os classifica pelo conteúdo:
 - **modelo**: tem `agents` e `schedule` ou `spaces`;
 - **cenários**: tem `scenarios`.
 
-Os arquivos que estão direto em `models/` e `scenarios/` são sempre listados, como antes. A busca
+Isso vale também em `models/` e `scenarios/`: um arquivo de cenários salvo em `models/` aparece entre
+os cenários, e um JSON que não é nenhum dos dois (por exemplo `parameters.json`) não aparece. Um JSON
+dessas duas pastas que não pode ser lido continua listado pela pasta, para que possa ser aberto e
+corrigido. Os arquivos da pasta padrão de cada tipo vêm primeiro. A busca
 ignora `runs/`, `results/`, `analisys/`, `skeleton/`, `.studio_backups/`, ambientes virtuais e
 pastas ocultas. Uma pasta sem `models/` e `scenarios/` também é aceita como projeto, desde que tenha
 pelo menos um arquivo de modelo e um de cenários.
@@ -157,6 +164,11 @@ notebook, a execução:
 - **Esqueleto**: por padrão vai para `skeleton/` dentro do projeto e não substitui o código do
   modelo. Gravado em `agents/`/`spaces/`, mantém os arquivos que já existem, a menos que você
   marque *Overwrite*; nesse caso faz uma cópia em `.studio_backups/` antes.
+- **Texto dos esqueletos**: todas as linhas, comentários e mensagens do código gerado estão em
+  `ecosim_studio/codegen_templates.json`, com campos `${nome}` preenchidos pelo `codegen.py`; as
+  entradas `_about` e `_fields` explicam o formato e os nomes que cada linha pode usar. Editar um
+  texto ali não exige mudar o `codegen.py` e vale na próxima geração. Um modelo que geraria Python
+  inválido é recusado com o arquivo e a linha, então código quebrado nunca é gravado.
 - **Dashboard**: séries de agentes são agregadas por cenário, réplica e período antes da média
   entre réplicas, como no notebook. A tabela de cada gráfico mostra os mesmos valores sem
   precisar passar o mouse.

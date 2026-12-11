@@ -220,9 +220,11 @@ def definition_kind(data):
 def scan_definitions(path):
     """Model and scenario files of a project folder, as relative POSIX paths.
 
-    Files directly in ``models/`` and ``scenarios/`` are listed as before,
-    whatever their content; anywhere else a JSON file is listed when its
-    content looks like a model or a scenarios definition.
+    Every JSON file is listed by its content: as a model when it looks like
+    a model, as scenarios when it looks like scenarios, and not at all
+    otherwise. In ``models/`` and ``scenarios/`` a file that cannot be parsed
+    (a broken JSON) is still listed by its folder, so it can be opened and
+    fixed; elsewhere it is skipped.
     """
     root = Path(path)
     found = {kind: [] for kind in KINDS}
@@ -240,17 +242,18 @@ def scan_definitions(path):
             if not name.endswith('.json') or name.startswith('.'):
                 continue
             relative = (relative_dir / name).as_posix()
-            if legacy:
-                found[legacy].append(relative)
-                continue
             file = Path(dirpath) / name
             try:
                 if resolved_root not in file.resolve().parents \
                         or file.stat().st_size > MAX_JSON_BYTES:
                     continue
-                kind = definition_kind(json.loads(file.read_text(encoding='utf-8')))
-            except (OSError, ValueError, UnicodeDecodeError):
+                text = file.read_text(encoding='utf-8')
+            except (OSError, UnicodeDecodeError):
                 continue
+            try:
+                kind = definition_kind(json.loads(text))
+            except ValueError:
+                kind = legacy  # broken JSON: listed by its folder, to be fixed
             if kind:
                 found[kind].append(relative)
     for kind in KINDS:  # files of the default folder first, then by path
