@@ -153,14 +153,20 @@ notebook, a execução:
 
 ## Notas
 
-- **Distribuições (`var_dist`)**: numa variável estocástica, escolha uma distribuição na lista ao
-  lado da expressão: normal, uniforme, exponencial, log-normal, beta, gama (contínuas) ou binomial,
-  Poisson, inteiros uniformes, multinomial, choice (discretas). O campo é preenchido com a expressão
-  e os argumentos nomeados, por exemplo `np.random.gamma(shape=2.0, scale=1.0)`; edite os valores
-  ali mesmo, ou escreva qualquer outra expressão (*Custom expression*). Passar o mouse sobre o campo
-  mostra o significado de cada parâmetro. A multinomial devolve um vetor, não um número. O botão *Test* avalia a expressão 2000 vezes com
-  `np` disponível, como o EcoSimpy faz, e mostra média, desvio, faixa e a parcela de negativos.
-  O teste serve para pegar, por exemplo, uma `np.random.normal(1.55, 1.0)` que gera γ negativo.
+- **Distribuições (`var_dist`)**: numa variável estocástica, escolha uma distribuição na lista:
+  normal, uniforme, exponencial, log-normal, beta, gama, triangular (contínuas) ou Bernoulli,
+  binomial, Poisson, inteiros uniformes, multinomial, choice (discretas). Cada parâmetro tem seu
+  próprio campo (listas como `[0.2, 0.3, 0.5]`; campo vazio usa o valor padrão), e a variável é
+  gravada no formato do `probDistributions` do EcoSimpy 0.2, que sorteia o valor sem avaliar
+  código: `"var_dist": {"distribution": "gamma", "parameters": {"shape": 2.0, "scale": 1.0}}`.
+  Os parâmetros têm os nomes das funções `np.random` do numpy; passar o mouse sobre um campo
+  mostra o seu significado. *Custom expression (np)* mantém qualquer outra expressão como texto
+  (formato antigo, ainda avaliado pelo EcoSimpy). Quando um arquivo de cenários ainda tem textos
+  `np.random.<distribuição>(...)`, *Convert to new format* os reescreve como descrições. Uma
+  conversão só é mantida se sortear os mesmos valores com as mesmas sementes. A multinomial devolve
+  um vetor, não um número. O botão *Test* sorteia 2000 valores, como o EcoSimpy faz, e mostra
+  média, desvio, faixa e a parcela de negativos. O teste serve para pegar, por exemplo, uma normal
+  com `loc=1.55, scale=1.0` que gera γ negativo.
 - **Esqueleto**: por padrão vai para `skeleton/` dentro do projeto e não substitui o código do
   modelo. Gravado em `agents/`/`spaces/`, mantém os arquivos que já existem, a menos que você
   marque *Overwrite*; nesse caso faz uma cópia em `.studio_backups/` antes.

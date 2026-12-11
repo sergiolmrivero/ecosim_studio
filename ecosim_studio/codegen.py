@@ -198,9 +198,24 @@ def module_name(class_name):
     return name
 
 
+def describe_dist(dist):
+    """Text of a var_dist: 'uniform(low=0.0, high=1.0)' for a description,
+    the expression itself for an expression (old format)."""
+    if isinstance(dist, dict) and 'distribution' in dist:
+        parameters = dist.get('parameters')
+        if isinstance(parameters, dict):
+            args = ', '.join(f'{k}={v!r}' for k, v in parameters.items())
+        elif isinstance(parameters, (list, tuple)):
+            args = ', '.join(repr(v) for v in parameters)
+        else:
+            args = ''
+        return f"{dist['distribution']}({args})"
+    return str(dist)
+
+
 def _describe(var, t):
     if var.get('var_type') == 'stochastic':
-        return _fill(t['variable']['stochastic'], {'dist': str(var.get('var_dist'))},
+        return _fill(t['variable']['stochastic'], {'dist': describe_dist(var.get('var_dist'))},
                      'variable.stochastic')
     return _fill(t['variable']['deterministic'], {'value': repr(var.get('var_value'))},
                  'variable.deterministic')

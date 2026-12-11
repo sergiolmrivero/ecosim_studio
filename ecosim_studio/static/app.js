@@ -596,48 +596,123 @@
   }
 
   // ------------------------------------------------------------------
-  // var_dist: list of distributions (from /api/distributions) + free expression
+  // var_dist: a description {distribution, parameters} drawn by EcoSimpy's
+  // probDistributions (picked from /api/distributions, one input per
+  // parameter), or an expression evaluated with np (old format, "Custom")
   // ------------------------------------------------------------------
-  const DEFAULT_DIST = 'np.random.uniform(low=0.0, high=1.0)';
-  const CUSTOM_DIST_HELP = 'Any expression evaluated with np (numpy), e.g. 0.5 + np.random.normal(0.0, 0.1)';
+  const DEFAULT_DIST = { distribution: 'uniform', parameters: { low: 0.0, high: 1.0 } };
+  const CUSTOM_DIST_HELP = 'Expression evaluated with np (numpy) by EcoSimpy (old format), e.g. 0.5 + np.random.normal(0.0, 0.1)';
+  const isDescription = (dist) => !!dist && typeof dist === 'object' && !Array.isArray(dist);
+  const distKey = (name) => String(name || '').trim().replace(/^np\.random\./, '').toLowerCase();
 
-  function distributionOf(expr) {
-    const m = /^\s*np\.random\.(\w+)\s*\(/.exec(expr || '');
-    return (m && S.distributions.find((d) => d.key === m[1])) || null;
+  function distributionOf(dist) {
+    return isDescription(dist) ? S.distributions.find((d) => d.key === distKey(dist.distribution)) || null : null;
+  }
+  const newDescription = (d) => ({ distribution: d.key, parameters: clone(d.parameters) });
+
+  /** Parameters of a description by name (a list is matched to the names by position). */
+  function namedParameters(dist, d) {
+    const p = dist.parameters;
+    if (Array.isArray(p)) return Object.fromEntries(p.map((v, i) => [(d && d.names[i]) || `arg${i + 1}`, v]));
+    return p && typeof p === 'object' ? p : {};
   }
 
-  /** Select of the known distributions, kept in step with the expression input. */
-  function distPicker(input, v, name) {
-    const node = h('select', { class: 'dist-picker', 'aria-label': `Distribution type of ${name}`, disabled: input.disabled });
+  const literal = (v) => (typeof v === 'string' ? JSON.stringify(v) : v === null || v === undefined ? 'None'
+    : typeof v === 'boolean' ? (v ? 'True' : 'False') : Array.isArray(v) ? `[${v.map(literal).join(', ')}]` : String(v));
+
+  /** The expression np.random.<name>(...) of a description, for "Custom". */
+  function expressionOf(dist) {
+    const d = distributionOf(dist);
+    const args = Object.entries(namedParameters(dist, d)).map(([k, v]) => `${k}=${literal(v)}`).join(', ');
+    if (distKey(dist.distribution) === 'bernoulli') return `bool(np.random.random() < ${literal(namedParameters(dist, d).p ?? 0.5)})`;
+    return `np.random.${distKey(dist.distribution)}(${args})`;
+  }
+
+  /** Value typed in a parameter input: number, list ([0.2, 0.3]), true/false, null or text. */
+  function parseParam(text) {
+    const t = String(text).trim();
+    if (/^[[{]/.test(t)) { try { return JSON.parse(t); } catch (e) { /* kept as text */ } }
+    return parseValue(t);
+  }
+  const showParam = (v) => (v !== null && typeof v === 'object' ? JSON.stringify(v) : showValue(v));
+
+  /** Editor of the var_dist of v: distribution select + parameter inputs (or expression input). */
+  function distEditor(v, name, disabled) {
+    const node = h('div', { class: 'dist-cell' });
+    const picker = h('select', { class: 'dist-picker', 'aria-label': `Distribution type of ${name}` });
     const groups = [...new Set(S.distributions.map((d) => d.group))];
-    groups.forEach((g) => node.appendChild(h('optgroup', { label: g },
+    groups.forEach((g) => picker.appendChild(h('optgroup', { label: g },
       S.distributions.filter((d) => d.group === g).map((d) => h('option', { value: d.key, text: d.label })))));
-    node.appendChild(h('option', { value: 'custom', text: 'Custom expression' }));
-    const sync = () => {
-      const d = distributionOf(input.value);
-      node.value = d ? d.key : 'custom';
-      input.title = d ? `${d.label}: ${d.help}` : CUSTOM_DIST_HELP;
-      node.title = input.title;
-    };
-    node.addEventListener('change', () => {
-      const d = S.distributions.find((x) => x.key === node.value);
+    picker.appendChild(h('option', { value: 'custom', text: 'Custom expression (np)' }));
+    const body = h('div', { class: 'dist-params' });
+    node.append(picker, body);
+    let off = disabled;
+
+    const render = () => {
+      body.replaceChildren();
+      const dist = v.var_dist;
+      const d = distributionOf(dist);
+      picker.value = d ? d.key : 'custom';
       if (d) {
-        v.var_dist = d.template;
-        input.value = d.template;
-        markDirty('scen');
-        // put the cursor on the values, ready to edit
-        input.focus();
-        const open = d.template.indexOf('(') + 1;
-        input.setSelectionRange(open, d.template.length - 1);
+        // unknown distribution names stay in the JSON but show as "Custom"
+        const params = namedParameters(dist, d);
+        const names = [...d.names, ...Object.keys(params).filter((k) => !d.names.includes(k))];
+        names.forEach((p) => {
+          body.appendChild(h('label', { class: 'dist-param' }, h('span', { class: 'mono', text: p }),
+            h('input', { class: 'mono', value: p in params ? showParam(params[p]) : '', placeholder: 'default',
+              disabled: off, 'aria-label': `${p} of ${name}`, title: `${d.label}: ${d.help}`,
+              on: { input: (e) => {
+                const named = { ...namedParameters(v.var_dist, d) };
+                if (e.target.value.trim() === '') delete named[p]; else named[p] = parseParam(e.target.value);
+                v.var_dist = { distribution: d.key, parameters: named };
+                markDirty('scen');
+              } } })));
+        });
+        picker.title = `${d.label}: ${d.help}`;
       } else {
-        input.focus();
+        const text = isDescription(dist) ? JSON.stringify(dist) : (dist || '');
+        body.appendChild(h('input', { class: 'mono dist-expr', value: text, disabled: off,
+          placeholder: 'np.random.uniform(0.0, 1.0)', 'aria-label': `Distribution of ${name}`, title: CUSTOM_DIST_HELP,
+          on: { input: (e) => { v.var_dist = e.target.value; markDirty('scen'); } } }));
+        picker.title = isDescription(dist) ? `Unknown distribution ${dist.distribution}` : CUSTOM_DIST_HELP;
       }
-      sync();
+      picker.disabled = off;
+    };
+
+    picker.addEventListener('change', () => {
+      const d = S.distributions.find((x) => x.key === picker.value);
+      if (d) v.var_dist = newDescription(d);
+      else if (isDescription(v.var_dist)) v.var_dist = expressionOf(v.var_dist);
+      markDirty('scen');
+      render();
+      const first = body.querySelector('input');
+      if (first) { first.focus(); first.select(); }
     });
-    input.addEventListener('input', sync);
-    node.sync = sync;
-    sync();
+    node.setDisabled = (value) => { off = value; render(); };
+    node.render = render;
+    render();
     return node;
+  }
+
+  /** Number of stochastic var_dist expressions (old format) in a scenarios definition. */
+  function countExpressions(data) {
+    let n = 0;
+    Object.values((data && data.scenarios) || {}).forEach((sc) => ['scenario_variables', 'spaces_init', 'agents_init']
+      .forEach((sec) => Object.values(sc[sec] || {}).forEach((vars) => Object.values(vars || {}).forEach((v) => {
+        if (v && v.var_type === 'stochastic' && typeof v.var_dist === 'string') n += 1;
+      }))));
+    return n;
+  }
+
+  async function convertExpressions() {
+    try {
+      const r = await api('POST', '/api/distribution/convert', { data: S.scen.data });
+      if (r.converted) { S.scen.data = r.data; markDirty('scen'); }
+      renderScenarios();
+      const kept = r.kept.length ? `; ${r.kept.length} kept as expression: `
+        + r.kept.map((k) => `${k.where} (${k.reason})`).join('; ') : '';
+      toast(`${r.converted} distribution(s) converted${kept}`, r.kept.length > 0 && !r.converted);
+    } catch (e) { fail(e); }
   }
 
   /** Variables table of one entity: vars = {name: {var_type, var_dist, var_value, observed}} */
@@ -651,10 +726,7 @@
     const body = h('tbody');
     const rows = [];
     Object.entries(vars).forEach(([name, v]) => {
-      const dist = h('input', { value: v.var_dist || '', class: 'mono', disabled: v.var_type !== 'stochastic',
-        placeholder: v.var_type === 'stochastic' ? DEFAULT_DIST : '', 'aria-label': `Distribution of ${name}`,
-        on: { input: (e) => { v.var_dist = e.target.value; markDirty('scen'); } } });
-      const picker = distPicker(dist, v, name);
+      const dist = distEditor(v, name, v.var_type !== 'stochastic');
       const testBtn = h('button', { class: 'btn ghost small', type: 'button', text: 'Test', disabled: v.var_type !== 'stochastic',
         title: 'Draw 2000 values from the distribution', on: { click: () => testDistribution(v.var_dist, row, cols) } });
       const row = h('tr', { 'data-name': name.toLowerCase() },
@@ -665,13 +737,11 @@
         } } })),
         h('td', { style: 'width:140px' }, select([['deterministic', 'deterministic'], ['stochastic', 'stochastic']], v.var_type || 'deterministic', (t) => {
           v.var_type = t;
-          if (t === 'stochastic' && !v.var_dist) { v.var_dist = DEFAULT_DIST; dist.value = v.var_dist; }
-          dist.disabled = t !== 'stochastic'; testBtn.disabled = t !== 'stochastic'; picker.disabled = t !== 'stochastic';
-          dist.placeholder = t === 'stochastic' ? DEFAULT_DIST : '';
-          picker.sync();
+          if (t === 'stochastic' && !v.var_dist) v.var_dist = clone(DEFAULT_DIST);
+          dist.setDisabled(t !== 'stochastic'); testBtn.disabled = t !== 'stochastic';
           markDirty('scen');
         }, { 'aria-label': `Tipo de ${name}` })),
-        h('td', {}, h('div', { class: 'dist-cell' }, picker, dist)),
+        h('td', {}, dist),
         h('td', { style: 'width:150px' }, h('input', { value: showValue(v.var_value), 'aria-label': `Value of ${name}`,
           title: 'deterministic: value used; stochastic: reference value', on: { input: (e) => { v.var_value = parseValue(e.target.value); markDirty('scen'); } } })),
         observedCol ? h('td', { class: 'col-narrow', style: 'text-align:center' }, h('input', { type: 'checkbox', checked: !!v.observed,
@@ -746,6 +816,13 @@
     panel.appendChild(h('p', { class: 'muted small', text: S.model.data
       ? `Spaces and agents come from the model open in the Model tab (${S.model.file}).`
       : 'Open a model in the Model tab to see the expected spaces and agents.' }));
+    const nExpr = countExpressions(d);
+    if (nExpr) panel.appendChild(h('div', { class: 'toolbar notice' },
+      h('span', { class: 'small', text: `${nExpr} distribution(s) written as np expressions (old format). `
+        + 'EcoSimpy 0.2 draws {distribution, parameters} descriptions without evaluating code.' }),
+      h('button', { class: 'btn small', type: 'button', text: 'Convert to new format',
+        title: 'Convert np.random.<distribution>(...) expressions; a conversion is kept only if it draws the same values',
+        on: { click: convertExpressions } })));
 
     panel.appendChild(h('div', { class: 'toolbar' }, h('span', { class: 'label', text: 'Scenarios' }),
       h('div', { class: 'chips' }, Object.keys(scenarios).map((name) => h('button', {

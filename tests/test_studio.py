@@ -17,7 +17,7 @@ sys.path.insert(0, str(HERE))
 
 from ecosim_studio import codegen  # noqa: E402
 from ecosim_studio.projects import (DISTRIBUTIONS, StudioError, Workspace, clean_model,  # noqa: E402
-                                    clean_scenarios, test_distribution)
+                                    clean_scenarios, convert_var_dists, test_distribution)
 from ecosim_studio.results import Executions  # noqa: E402
 
 OLD_MODEL = {
@@ -78,15 +78,39 @@ class FormatTests(unittest.TestCase):
         keys = [d['key'] for d in DISTRIBUTIONS]
         self.assertEqual(len(keys), len(set(keys)))
         for d in DISTRIBUTIONS:
-            self.assertTrue(d['template'].startswith(f"np.random.{d['key']}("), d)
             self.assertIn(d['group'], ('Continuous', 'Discrete'))
-            r = test_distribution(d['template'], n=200)
+            self.assertTrue(set(d['parameters']) <= set(d['names']), d)
+            r = test_distribution({'distribution': d['key'], 'parameters': d['parameters']}, n=200)
             if d['key'] == 'multinomial':
                 self.assertEqual(r['vector_length'], 3)
             else:
                 self.assertIsNone(r['vector_length'], d['key'])
-        self.assertGreaterEqual(test_distribution('np.random.randint(low=1, high=7)', n=500)['min'], 1)
-        self.assertLessEqual(test_distribution('np.random.randint(low=1, high=7)', n=500)['max'], 6)
+        dice = {'distribution': 'randint', 'parameters': {'low': 1, 'high': 7}}
+        self.assertGreaterEqual(test_distribution(dice, n=500)['min'], 1)
+        self.assertLessEqual(test_distribution(dice, n=500)['max'], 6)
+        r = test_distribution({'distribution': 'lognormal', 'parameters': [0.0, 0.1]}, n=200)
+        self.assertGreater(r['min'], 0)
+        for bad in ({'distribution': 'nope'}, {'parameters': {}},
+                    {'distribution': 'normal', 'parameters': 3},
+                    {'distribution': 'normal', 'parameters': {'bogus': 1}}):
+            with self.assertRaises(StudioError):
+                test_distribution(bad, n=10)
+
+    def test_convert_var_dists(self):
+        data = clean_scenarios(OLD_SCENARIOS)
+        firm = data['scenarios']['S1']['agents_init']['Firm']
+        firm['B'] = {'var_type': 'stochastic', 'var_dist': 'bool(np.random.random() < 0.08)'}
+        firm['C'] = {'var_type': 'stochastic', 'var_dist': '5 * np.random.uniform(0, 1)'}
+        r = convert_var_dists(data)
+        self.assertEqual(r['converted'], 2)
+        out = r['data']['scenarios']['S1']['agents_init']['Firm']
+        self.assertEqual(out['Y_it']['var_dist'],
+                         {'distribution': 'uniform', 'parameters': {'low': 1, 'high': 2}})
+        self.assertEqual(out['B']['var_dist'], {'distribution': 'bernoulli', 'parameters': {'p': 0.08}})
+        self.assertEqual(out['C']['var_dist'], '5 * np.random.uniform(0, 1)')
+        self.assertEqual([k['where'] for k in r['kept']], ['S1/agents_init/Firm/C'])
+        # the input is not changed
+        self.assertEqual(firm['Y_it']['var_dist'], 'np.random.uniform(1, 2)')
 
 
 class CodegenTests(unittest.TestCase):

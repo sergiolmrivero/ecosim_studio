@@ -156,14 +156,21 @@ notebook, an execution:
 
 ## Notes
 
-- **Distributions (`var_dist`)**: for a stochastic variable, pick a distribution from the list
-  next to the expression: normal, uniform, exponential, log-normal, beta, gamma (continuous) or
-  binomial, Poisson, uniform integers, multinomial, choice (discrete). The field is filled with
-  the expression and named arguments, e.g. `np.random.gamma(shape=2.0, scale=1.0)`; edit the values
-  in place, or write any other expression (*Custom expression*). Hovering the field shows what each
-  parameter means. Multinomial returns a vector, not a single number. The *Test* button evaluates the expression 2000 times with `np`
-  available, as EcoSimpy does, and shows the mean, standard deviation, range and share of negative
-  values. It catches, for example, an `np.random.normal(1.55, 1.0)` that yields a negative γ.
+- **Distributions (`var_dist`)**: for a stochastic variable, pick a distribution from the list:
+  normal, uniform, exponential, log-normal, beta, gamma, triangular (continuous) or Bernoulli,
+  binomial, Poisson, uniform integers, multinomial, choice (discrete). Each parameter gets its own
+  field (lists as `[0.2, 0.3, 0.5]`; leave a field empty to use the default), and the variable is
+  saved in the format of EcoSimpy 0.2's `probDistributions`, which draws the value without
+  evaluating code:
+  `"var_dist": {"distribution": "gamma", "parameters": {"shape": 2.0, "scale": 1.0}}`.
+  The parameters have the names of numpy's `np.random` functions; hovering a field shows what it
+  means. *Custom expression (np)* keeps any other expression as a string (old format, still
+  evaluated by EcoSimpy). When a scenarios file still has `np.random.<distribution>(...)` strings,
+  *Convert to new format* rewrites them as descriptions. A conversion is kept only if it draws the
+  same values with the same seeds. Multinomial returns a vector, not a single number. The *Test*
+  button draws 2000 values, as EcoSimpy does, and shows the mean, standard deviation, range and
+  share of negative values. It catches, for example, a normal with `loc=1.55, scale=1.0` that
+  yields a negative γ.
 - **Skeleton**: by default it goes to `skeleton/` inside the project and does not replace the model
   code. When written to `agents/`/`spaces/`, existing files are kept unless you check *Overwrite*;
   in that case they are backed up to `.studio_backups/` first.

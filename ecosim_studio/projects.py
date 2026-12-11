@@ -26,7 +26,9 @@ existing model can be edited in place.
 Model and scenario files are always read through EcoSimpy's normalization
 (old list format or new dict format) and written in the new dict format.
 """
+import ast
 import datetime as dt
+import inspect
 import json
 import os
 import re
@@ -35,7 +37,7 @@ from pathlib import Path
 
 import numpy as np
 
-from EcoSimpy import normalize_model_defs, normalize_scenarios_defs
+from EcoSimpy import normalize_model_defs, normalize_scenarios_defs, probDistributions
 
 NAME_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$')
 JSON_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}\.json$')
@@ -542,7 +544,9 @@ def default_scenarios(agent_type, space_type):
         'spaces_init': {space_type: {
             'Y_t': {'var_type': 'deterministic', 'var_value': 0.0, 'observed': True}}},
         'agents_init': {agent_type: {
-            'Y_it': {'var_type': 'stochastic', 'var_dist': 'np.random.uniform(5.0, 15.0)',
+            'Y_it': {'var_type': 'stochastic',
+                     'var_dist': {'distribution': 'uniform',
+                                  'parameters': {'low': 5.0, 'high': 15.0}},
                      'var_value': 10.0, 'observed': True}}},
     }}}
 
@@ -551,60 +555,92 @@ def default_scenarios(agent_type, space_type):
 # distribution test
 # ----------------------------------------------------------------------
 
-# var_dist templates offered in the scenario forms. EcoSimpy evaluates var_dist
-# with numpy's legacy np.random module (so np.random.randint, not the
-# Generator's integers). Keyword arguments make each value editable by name;
-# each draw must return one value, so there is no size argument.
+# Distributions offered in the scenario forms. EcoSimpy (0.2.0+) draws a
+# var_dist described as {"distribution": name, "parameters": {...}} with the
+# function of that name in EcoSimpy.probDistributions, without evaluating
+# code; the parameters have the names of numpy's np.random functions. Each
+# entry gives the initial values of the parameters of a new variable. A
+# var_dist string (old format) is still evaluated by EcoSimpy with eval, and
+# the forms keep it as a custom expression.
 DISTRIBUTIONS = [
     {'key': 'normal', 'group': 'Continuous', 'label': 'Normal (Gaussian)',
-     'template': 'np.random.normal(loc=0.0, scale=1.0)',
+     'parameters': {'loc': 0.0, 'scale': 1.0},
      'help': 'loc: mean, scale: standard deviation'},
     {'key': 'uniform', 'group': 'Continuous', 'label': 'Uniform',
-     'template': 'np.random.uniform(low=0.0, high=1.0)',
+     'parameters': {'low': 0.0, 'high': 1.0},
      'help': 'low: minimum (inclusive), high: maximum (exclusive)'},
     {'key': 'exponential', 'group': 'Continuous', 'label': 'Exponential',
-     'template': 'np.random.exponential(scale=1.0)',
+     'parameters': {'scale': 1.0},
      'help': 'scale: mean, the inverse of the rate (1/λ)'},
     {'key': 'lognormal', 'group': 'Continuous', 'label': 'Log-normal',
-     'template': 'np.random.lognormal(mean=0.0, sigma=1.0)',
+     'parameters': {'mean': 0.0, 'sigma': 1.0},
      'help': 'mean, sigma: mean and standard deviation of the underlying normal'},
     {'key': 'beta', 'group': 'Continuous', 'label': 'Beta',
-     'template': 'np.random.beta(a=2.0, b=2.0)',
+     'parameters': {'a': 2.0, 'b': 2.0},
      'help': 'a (α > 0), b (β > 0); values in [0, 1], e.g. proportions'},
     {'key': 'gamma', 'group': 'Continuous', 'label': 'Gamma',
-     'template': 'np.random.gamma(shape=2.0, scale=1.0)',
+     'parameters': {'shape': 2.0, 'scale': 1.0},
      'help': 'shape (k > 0), scale (θ > 0); mean = shape × scale'},
+    {'key': 'triangular', 'group': 'Continuous', 'label': 'Triangular',
+     'parameters': {'left': 0.0, 'mode': 0.5, 'right': 1.0},
+     'help': 'left: minimum, mode: peak, right: maximum'},
+    {'key': 'bernoulli', 'group': 'Discrete', 'label': 'Bernoulli (true/false)',
+     'parameters': {'p': 0.5},
+     'help': 'p: probability of true'},
     {'key': 'binomial', 'group': 'Discrete', 'label': 'Binomial',
-     'template': 'np.random.binomial(n=10, p=0.5)',
+     'parameters': {'n': 10, 'p': 0.5},
      'help': 'n: trials, p: probability of success'},
     {'key': 'poisson', 'group': 'Discrete', 'label': 'Poisson',
-     'template': 'np.random.poisson(lam=1.0)',
+     'parameters': {'lam': 1.0},
      'help': 'lam: expected number of events (λ)'},
     {'key': 'randint', 'group': 'Discrete', 'label': 'Uniform integers',
-     'template': 'np.random.randint(low=1, high=7)',
+     'parameters': {'low': 1, 'high': 7},
      'help': 'low: minimum (inclusive), high: maximum (exclusive)'},
     {'key': 'multinomial', 'group': 'Discrete', 'label': 'Multinomial',
-     'template': 'np.random.multinomial(n=10, pvals=[0.2, 0.3, 0.5])',
+     'parameters': {'n': 10, 'pvals': [0.2, 0.3, 0.5]},
      'help': 'n: trials, pvals: probability of each category (sum 1). '
              'Returns a vector of counts, one per category, not a single number'},
     {'key': 'choice', 'group': 'Discrete', 'label': 'Custom discrete (choice)',
-     'template': 'np.random.choice(a=[1, 2, 3], p=[0.2, 0.3, 0.5])',
+     'parameters': {'a': [1, 2, 3], 'p': [0.2, 0.3, 0.5]},
      'help': 'a: list of values, p: probability of each value (sum 1)'},
 ]
+for _d in DISTRIBUTIONS:  # every name the function takes, in order
+    _d['names'] = list(inspect.signature(probDistributions.DISTRIBUTIONS[_d['key']]).parameters)
+del _d
+
+
+def _draw_function(dist):
+    """A function drawing one value of var_dist: a description (dict) or an
+    expression (string, old format, evaluated with np as EcoSimpy does)."""
+    if isinstance(dist, dict):
+        try:
+            probDistributions.get_distribution(dist.get('distribution'))
+        except (TypeError, ValueError) as error:
+            raise StudioError(f'Invalid distribution: {error}')
+        parameters = dist.get('parameters')
+        if parameters is not None and not isinstance(parameters, (dict, list)):
+            raise StudioError("The 'parameters' of a distribution must be an object or a list")
+        return lambda: probDistributions.generate_value(dist), dist['distribution']
+    if not isinstance(dist, str) or not dist.strip():
+        raise StudioError('Specify the distribution, for example '
+                          '{"distribution": "uniform", "parameters": {"low": 0, "high": 1}}')
+    if len(dist) > 300 or '__' in dist:
+        raise StudioError('Distribution expression not allowed')
+    namespace = {'__builtins__': {'bool': bool}, 'np': np}
+    try:
+        code = compile(dist, '<var_dist>', 'eval')
+    except SyntaxError as error:
+        raise StudioError(f'Error evaluating {dist}: {error}')
+    return lambda: eval(code, namespace), dist
 
 
 def test_distribution(dist, n=2000):
-    """Evaluate a var_dist expression n times the way EcoSimpy does (eval with np)."""
-    if not isinstance(dist, str) or not dist.strip():
-        raise StudioError('Specify the distribution, for example np.random.uniform(0, 1)')
-    if len(dist) > 300 or '__' in dist:
-        raise StudioError('Distribution expression not allowed')
-    namespace = {'__builtins__': {}, 'np': np}
+    """Draw n values of a var_dist the way EcoSimpy does."""
+    draw, label = _draw_function(dist)
     try:
-        code = compile(dist, '<var_dist>', 'eval')
-        draws = [np.asarray(eval(code, namespace), dtype=float).ravel() for _ in range(n)]
+        draws = [np.asarray(draw(), dtype=float).ravel() for _ in range(n)]
     except Exception as error:  # the message goes back to the form
-        raise StudioError(f'Error evaluating {dist}: {error}')
+        raise StudioError(f'Error drawing {label}: {error}')
     # a vector distribution (multinomial) gives several values per draw
     vector_length = max(d.size for d in draws)
     values = np.concatenate(draws)
@@ -618,3 +654,104 @@ def test_distribution(dist, n=2000):
             'negative_share': float((finite < 0).mean()),
             'counts': counts.tolist(), 'edges': edges.tolist(),
             'vector_length': int(vector_length) if vector_length > 1 else None}
+
+
+# ----------------------------------------------------------------------
+# var_dist conversion: expression (old format) -> description
+# ----------------------------------------------------------------------
+
+def _is_np_random(node, name=None):
+    """node is np.random.<name> (any name when name is None)"""
+    return (isinstance(node, ast.Attribute)
+            and isinstance(node.value, ast.Attribute) and node.value.attr == 'random'
+            and isinstance(node.value.value, ast.Name) and node.value.value.id == 'np'
+            and (name is None or node.attr == name))
+
+
+def _literal(node):
+    try:
+        return ast.literal_eval(node)
+    except (ValueError, TypeError, SyntaxError):
+        raise ValueError(f'parameter {ast.unparse(node)!r} is not a literal value') from None
+
+
+def parse_var_dist(expression):
+    """The description {"distribution", "parameters"} of an expression
+    np.random.<distribution>(<literals>) or bool(np.random.random() < p);
+    raises ValueError saying why any other expression is not converted."""
+    try:
+        call = ast.parse(expression.strip(), mode='eval').body
+    except SyntaxError as error:
+        raise ValueError(f'not a valid expression ({error.msg})') from None
+    if not isinstance(call, ast.Call):
+        raise ValueError('not a call of a distribution')
+    if (isinstance(call.func, ast.Name) and call.func.id == 'bool'
+            and len(call.args) == 1 and not call.keywords):
+        compare = call.args[0]
+        if (isinstance(compare, ast.Compare) and len(compare.ops) == 1
+                and isinstance(compare.ops[0], ast.Lt)
+                and isinstance(compare.left, ast.Call)
+                and _is_np_random(compare.left.func, 'random')
+                and not compare.left.args and not compare.left.keywords):
+            return {'distribution': 'bernoulli',
+                    'parameters': {'p': _literal(compare.comparators[0])}}
+    if not _is_np_random(call.func):
+        raise ValueError('not a call np.random.<distribution>(...)')
+    name = call.func.attr
+    if name not in probDistributions.DISTRIBUTIONS:
+        raise ValueError(f'np.random.{name} is not a distribution of EcoSimpy')
+    args = [_literal(arg) for arg in call.args]
+    kwargs = {kw.arg: _literal(kw.value) for kw in call.keywords}
+    if None in kwargs:
+        raise ValueError('uses **kwargs')
+    try:
+        bound = inspect.signature(probDistributions.DISTRIBUTIONS[name]).bind(*args, **kwargs)
+    except TypeError as error:
+        raise ValueError(f'parameters do not match {name}: {error}') from None
+    return {'distribution': name, 'parameters': dict(bound.arguments)}
+
+
+def _same_draws(expression, description, seeds=range(5)):
+    """With the same seeds, expression (eval) and description give the same values."""
+    namespace = {'__builtins__': {'bool': bool}, 'np': np}
+    state = np.random.get_state()
+    try:
+        for seed in seeds:
+            np.random.seed(seed)
+            old = eval(expression, namespace)
+            np.random.seed(seed)
+            new = probDistributions.generate_value(description)
+            if not np.array_equal(old, new) or type(old) is not type(new):
+                return False
+        return True
+    finally:
+        np.random.set_state(state)
+
+
+def convert_var_dists(data):
+    """Convert, in a copy of a scenarios definition, every stochastic var_dist
+    expression to a description. A conversion is kept only when it draws the
+    same values as the expression; other expressions are left as they are.
+    Returns {'data', 'converted', 'kept': [{'where', 'expression', 'reason'}]}."""
+    if not isinstance(data, dict):
+        raise StudioError('Send the scenarios definition (a JSON object)')
+    data = clean_scenarios(json.loads(json.dumps(data)))
+    converted, kept = 0, []
+    for scenario_name, scenario in data['scenarios'].items():
+        for section in ('scenario_variables', 'spaces_init', 'agents_init'):
+            for entity, variables in scenario.get(section, {}).items():
+                for var_name, var in variables.items():
+                    expression = var.get('var_dist')
+                    if var.get('var_type') != 'stochastic' or not isinstance(expression, str):
+                        continue
+                    try:
+                        description = parse_var_dist(expression)
+                        if not _same_draws(expression, description):
+                            raise ValueError('the description does not draw the same values')
+                    except Exception as error:
+                        kept.append({'where': f'{scenario_name}/{section}/{entity}/{var_name}',
+                                     'expression': expression, 'reason': str(error)})
+                    else:
+                        var['var_dist'] = description
+                        converted += 1
+    return {'data': data, 'converted': converted, 'kept': kept}

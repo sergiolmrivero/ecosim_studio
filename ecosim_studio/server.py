@@ -13,7 +13,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
 from . import codegen
-from .projects import DISTRIBUTIONS, StudioError, Workspace, test_distribution
+from .projects import DISTRIBUTIONS, StudioError, Workspace, convert_var_dists, test_distribution
 from .results import Executions
 
 STATIC = Path(__file__).resolve().parent / 'static'
@@ -129,6 +129,11 @@ def list_distributions(studio, q, body):
 @route('POST', '/api/distribution')
 def distribution_test(studio, q, body):
     return test_distribution(body.get('dist'))
+
+
+@route('POST', '/api/distribution/convert')
+def distribution_convert(studio, q, body):
+    return convert_var_dists(body.get('data'))
 
 
 # ----------------------------------------------------------------------

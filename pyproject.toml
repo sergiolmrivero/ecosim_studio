@@ -36,7 +36,7 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Visualization",
 ]
 dependencies = [
-    "EcoSimpy>=0.1.0",
+    "EcoSimpy>=0.2.0",
     "numpy",
     "pandas",
     "pyarrow",

@@ -195,7 +195,11 @@ table.data td { padding: 3px 6px; border-bottom: 1px solid var(--grid); vertical
 table.data td input[type=text], table.data td input:not([type]), table.data td input[type=number], table.data td select { width: 100%; }
 table.data td .dist-cell { display: flex; gap: 6px; align-items: center; min-width: 380px; }
 table.data td .dist-cell select { width: auto; flex: 0 0 auto; max-width: 190px; }
-table.data td .dist-cell input { flex: 1 1 auto; }
+table.data td .dist-cell .dist-params { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; flex: 1 1 auto; }
+table.data td .dist-cell .dist-param { display: inline-flex; gap: 4px; align-items: center; }
+table.data td .dist-cell .dist-param span { color: var(--text-secondary); font-size: 12px; }
+table.data td .dist-cell .dist-param input { width: 90px; }
+table.data td .dist-cell input.dist-expr { flex: 1 1 auto; width: 100%; }
 table.data tr.active td { background: var(--series-1-wash); }
 table.data tr.test-row td { border-bottom: 1px solid var(--grid); background: var(--surface-2); }
 table.data .num { text-align: right; font-variant-numeric: tabular-nums; }
@@ -336,3 +340,5 @@ pre.code .syn-def { color: var(--syn-def); font-weight: 600; }
 pre.code .syn-builtin { color: var(--syn-builtin); }
 pre.code .syn-self { color: var(--syn-self); }
 pre.code .syn-decorator { color: var(--syn-decorator); }
+.toolbar.notice { background: var(--surface-2); border: 1px solid var(--border); border-left: 3px solid var(--warning);
+  border-radius: 6px; padding: 6px 10px; }
