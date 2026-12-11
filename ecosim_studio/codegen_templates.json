@@ -31,7 +31,7 @@
   "variable": {
     "stochastic": "stochastic, ${dist}",
     "deterministic": "deterministic, ${value}",
-    "observed_mark": " [observada]"
+    "observed_mark": " [observed]"
   },
   "files": {
     "agent": {
@@ -44,7 +44,7 @@
         "",
         "${variables}",
         "",
-        "Observed variables are written to the observer parquet after",
+        "Observed variables are written to the observer parquet",
         "after each step().",
         "\"\"\"",
         "from EcoSimpy import DiscreteEventAgent",
