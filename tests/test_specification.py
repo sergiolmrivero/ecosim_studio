@@ -224,6 +224,12 @@ class Generation(Case):
                 for v in block.values():
                     self.assertNotIsInstance(v.get('var_dist'), str)
 
+    def test_market_says_who_pays(self):
+        root = small.with_spec(self.root)
+        generate.write_skeleton(root)
+        self.assertIn('a later event pays: wage_payment', (root / 'spaces/labor_market.py').read_text())
+        self.assertIn('Paid at each trade: purchase', (root / 'spaces/goods_market.py').read_text())
+
     def test_skeleton_without_claude(self):
         """GEN-02, MOD-01, APP-09."""
         root = small.with_spec(self.root)

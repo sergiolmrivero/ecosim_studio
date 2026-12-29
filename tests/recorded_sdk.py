@@ -125,12 +125,45 @@ class ClaudeSDKClient:
     # the agents -------------------------------------------------------------
 
     async def intake(self, job, handover):
-        await self.tool('Write', 'docs/extraction/inventory.json',
-                        content=json.dumps(small.inventory(self.root)))
+        data = small.inventory(self.root)
+        if 'difference' in FLAGS:
+            place = next(p for i in data['items'] if i['id'] == 'firm_inventories'
+                         for p in i['locations'] if p['format'] == 'pdf')
+            data['differences'].append({'main_item': 'firm_inventories', 'other_location': place,
+                                        'difference': 'The PDF adds sales, LaTeX subtracts them'})
+        await self.tool('Write', 'docs/extraction/inventory.json', content=json.dumps(data))
 
     async def formalize(self, job, handover):
-        await self.tool('Write', 'docs/model_spec.json',
-                        content=json.dumps(self.specification(), indent=2))
+        data = self.specification()
+        path = self.root / 'docs/extraction/inventory.json'
+        found = json.loads(path.read_text(encoding='utf-8'))
+        places = {i['id']: i['locations'] for i in found['items']}
+        for e in data['equations']:
+            if e['provenance'].get('locations') and e['id'].replace('.', '_') in places:
+                e['provenance']['locations'] = places[e['id'].replace('.', '_')]
+        data['metadata']['documents'] = [{k: d[k] for k in ('path', 'format', 'sha256', 'main')}
+                                         for d in found['documents']]
+        if found['documents'][0]['format'] == 'pdf' and 'lines' not in FLAGS:
+            self.on_pages(data, found['documents'][0]['path'])
+        if found['differences'] and ('unasked' not in FLAGS or job['findings']):
+            found['differences'][0]['issue'] = 'inventories_sign'
+            data['issues'].append({
+                'id': 'inventories_sign', 'category': 'source_difference', 'blocking': True,
+                'status': 'open', 'question': 'Do sales reduce inventories, as in the LaTeX file?',
+                'items': ['firm.inventories'], 'options': [
+                    {'id': 'latex', 'label': 'Yes, as in LaTeX', 'recommended': True},
+                    {'id': 'pdf', 'label': 'No, as in the PDF'}]})
+            await self.tool('Write', path, content=json.dumps(found))
+        await self.tool('Write', 'docs/model_spec.json', content=json.dumps(data, indent=2))
+
+    def on_pages(self, value, path):
+        """Values and definitions in the text: the recorded agent knows no exact page for them."""
+        for v in value.values() if isinstance(value, dict) else value:
+            if isinstance(v, (dict, list)):
+                self.on_pages(v, path)
+        if isinstance(value, dict) and any(p['format'] != 'pdf' for p in value.get('locations', [])):
+            value['locations'] = [{'document': path, 'format': 'pdf', 'page': 1,
+                                   'anchor_text': 'recorded'}]
 
     def specification(self):
         data = small.read_spec('read')

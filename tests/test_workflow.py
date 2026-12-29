@@ -228,6 +228,18 @@ class Repair(Case):
         guard.after_write(root, 'code-generator', 'Write', write)
         self.assertEqual(guard.edited_functions(root, 'agents/equations/firm.py'), name)
 
+    def test_agent_corrects_its_own_test(self):
+        """Seen with real agents: a verifier could not replace the test that it had just written."""
+        root = small.with_code(self.folder / 'model')
+        path = root / 'tests/test_more.py'
+        for text in ('import os\n\n\ndef test_a():\n    pass\n', 'def test_a():\n    return 1\n'):
+            write = {'file_path': str(path), 'content': text}
+            self.assertIsNone(guard.refusal(root, 'verifier', 'Write', write))
+            path.write_text(text)
+            guard.after_write(root, 'verifier', 'Write', write)
+        path.write_text('def test_a():\n    return 2\n')     # now by the user
+        self.assertIn('has changed', guard.refusal(root, 'verifier', 'Write', write))
+
     def test_budget(self):
         root = self.at_code()
         workflow.set_options(root, budget=0.01)

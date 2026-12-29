@@ -1,4 +1,5 @@
 """The routes of specification projects, with recorded agents."""
+import importlib.util
 import json
 import os
 import tempfile
@@ -9,6 +10,7 @@ import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+from unittest import mock
 
 import small
 from ecosim_studio.project import SPEC, write_json
@@ -86,6 +88,32 @@ class Routes(Case):
         price = next(e for e in spec['spec']['equations'] if e['id'] == 'firm.price')
         self.assertEqual((price['name'], price['provenance']['status']), ('Pricing', 'confirmed'))
         self.call('POST', f'{base}/spec/approval', {'hash': spec['hash'], 'name': 'Test'}, 409)
+
+    @unittest.skipUnless(importlib.util.find_spec('pypdfium2'), 'pypdfium2 is not installed')
+    def test_pages_of_a_pdf(self):
+        """The page shows what the reader saw; the server itself never opens a PDF."""
+        forbidden = mock.patch('ecosim_studio.pdf._open', side_effect=AssertionError('opened'))
+        forbidden.start()   # the stage runs in another process and is not affected
+        self.addCleanup(forbidden.stop)
+        self.call('POST', '/api/projects/document', {'name': 'paper'})
+        base = '/api/projects/paper'
+        self.call('POST', f'{base}/documents?name=model.pdf',
+                  raw=(small.SMALL / 'pdf/model.pdf').read_bytes())
+        self.call('POST', f'{base}/approvals', {'action': 'consent', 'name': 'Test'})
+        self.call('GET', f'{base}/documents/pages/1.png', status=404)
+        job = self.call('POST', f'{base}/jobs', {'stage': 'intake'})['id']
+        self.assertEqual(self.events('paper', job)[-1]['state'], 'done')
+        self.assertEqual(self.call('GET', f'{base}/inventory')['findings'], [])
+        for page, status in (('99.png', 404), ('1.txt', 404), ('..%2Fscan.json', 404)):
+            self.call('GET', f'{base}/documents/pages/{page}', status=status)
+        url = f'{self.url}{base}/documents/pages/1.png'
+        with urllib.request.urlopen(f'{url}?token={self.studio.token}') as answer:
+            self.assertEqual(answer.headers['Content-Type'], 'image/png')
+            self.assertEqual(answer.read(4), b'\x89PNG')
+        with self.assertRaises(urllib.error.HTTPError) as refused:
+            urllib.request.urlopen(url)
+        refused.exception.close()
+        self.assertEqual(refused.exception.code, 403)
 
     def test_cancel_and_busy(self):
         os.environ['RECORDED'] = 'slow'

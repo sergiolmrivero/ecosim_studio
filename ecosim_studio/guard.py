@@ -219,6 +219,8 @@ def edited_functions(root, relative, text=None):
     entry = next((f for f in manifest['files'] if f['path'] == relative), None)
     if entry is None:
         return []
+    if not entry['units'] and text is not None and entry.get('written') == digest(text):
+        return []  # as an agent wrote it; older manifests list no functions of tests and markets
     text = (root / relative).read_text(encoding='utf-8') if text is None else text
     known = {u['name']: u['written'] for u in entry['units'] if not u.get('edited_by_user')}
     try:

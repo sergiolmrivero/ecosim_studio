@@ -257,6 +257,15 @@ def agent_phases(spec, agent_id):
     return found
 
 
+def _paid_when(spec, market):
+    """Says when trades are paid, so that nobody pays them twice."""
+    at_once = spec.settled_at_once(market)
+    later = [t for t in market['settlement'] if t not in at_once]
+    text = [f'Paid at each trade: {", ".join(at_once)}.'] if at_once else []
+    text += [f'Not paid here, because a later event pays: {", ".join(later)}.'] if later else []
+    return '\n\n    ' + '\n    '.join(text) + '\n    '
+
+
 def skeletons(spec):
     """{path: source} of equations, agents, markets, start file and README."""
     files = {}
@@ -317,7 +326,8 @@ def skeletons(spec):
         files[f'spaces/{m["id"]}.py'] = (
             f'"""{m["space_name"]}: market for {m["good"]}."""\nfrom spaces.market import Market\n\n\n'
             f'class {m["class_name"]}(Market):\n    """Rules are in utils/model_data.py; add only '
-            f'what this market does differently."""\n\n    market_id = {m["id"]!r}\n')
+            f'what this market does differently.{_paid_when(spec, m)}"""\n\n'
+            f'    market_id = {m["id"]!r}\n')
     spaces = {m['class_name']: m['id'] for m in spec.data['markets']}
     spaces['NationalAccounts'] = 'national_accounts'
     files['spaces/__init__.py'] = (
@@ -539,7 +549,7 @@ def save_manifest(root, spec, files=None, only=None):
         if not only and files[path].get('written') != digest(text):
             continue  # changed by the user since it was written
         files[path]['written'] = digest(text)
-        if path.endswith('.py') and path.startswith('agents/'):
+        if path.endswith('.py'):
             entries = []
             before = {u['name']: u for u in files[path].get('units', [])}
             try:

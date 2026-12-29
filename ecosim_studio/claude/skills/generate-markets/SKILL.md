@@ -18,6 +18,7 @@ The program writes one small class for each market. Its rules stand in `utils/mo
 2. lets the matching rule propose pairs. With `random`, buyers in random order meet sellers in random order until they have enough or have seen the number of partners given in the specification;
 3. sets the price by the price rule;
 4. trades the smaller of demand and offer, limited by the money of the buyer if `budget_limited`, and settles it through the ledger. Only what was **paid** reduces demand and offer;
+   A payment that a later event of the agents names, such as wages after production, is **not** made by the market. The explanation of the class says which payments are made where;
 5. tells both agents about the trade (`traded`), and records traded quantity, unmet demand and unsold supply.
 
 So most markets need no code. Do not repeat any of this in a market class.

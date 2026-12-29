@@ -19,7 +19,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from . import calibration, checks, documents, generate, spec as specification, validation
+from . import calibration, checks, documents, generate, pdf, spec as specification, validation
 from .project import (HERE, INVENTORY, SPEC, STAGES, STATE, ProjectError, approved, blocking, digest,
                       finding, now, read_json, record_approval, schema_findings, write_json)
 from .spec import Spec, effective_state, require_approved
@@ -94,7 +94,9 @@ def inputs(root, stage):
     if stage == 'formalize':
         inventory = read_json(root / INVENTORY) or {}
         items = [{k: v for k, v in i.items() if k != 'used_in'} for i in inventory.get('items', [])]
-        return {'inventory': digest(items)}
+        differences = [{k: v for k, v in d.items() if k != 'issue'}
+                       for d in inventory.get('differences', [])]
+        return {'inventory': digest([items, differences] if differences else items)}
     data = read_json(root / SPEC)
     if data is None:
         return {}
@@ -590,7 +592,7 @@ def run_stage(root, stage, agent=None, run_id=None, echo=lambda event: None, mor
         state, message, findings = pause.state, str(pause), pause.findings
     except (ProjectError, JobFailed) as error:
         needs = getattr(error, 'code', '') in ('APPROVAL_REQUIRED', 'NO_CONSENT', 'BUDGET',
-                                               'MAIN_FILE', 'NOT_SOLVED') or \
+                                               'MAIN_FILE', 'NOT_SOLVED', 'NO_PDF') or \
             getattr(error, 'reason', '') == 'budget'
         state, message = 'needs_user' if needs else 'failed', str(error)
         findings = getattr(error, 'findings', [])
@@ -649,7 +651,14 @@ def _intake(context):
     if _without_document(root):
         return 'This model has no document; the specification was written directly', []
     found = documents.write_scan(root)
-    context.tell(f'Files read: {len(found["read_files"])}; displayed equations: {len(found["equations"])}')
+    pages = found.get('pdf', {}).get('pages', [])
+    if found['equations'] or not pages:
+        context.tell(f'Files read: {len(found["read_files"])}; displayed equations: '
+                     f'{len(found["equations"])}')
+    if pages:
+        context.tell(f'Pages of the PDF: {len(pages)}, of these scanned: '
+                     f'{sum(p["scanned"] for p in pages)}; numbered equations found: '
+                     f'{sum(len(p["equation_numbers"]) for p in pages)}')
     missing = [f for f in documents.file_findings(found) if f['code'] == 'IN-01'
                and not approved(root, 'missing_file', f['message'])]
     if missing:
@@ -660,9 +669,17 @@ def _intake(context):
         findings = documents.check_inventory(root)
         return [f for f in findings if not (f['code'] == 'IN-01' and
                                             approved(root, 'missing_file', f['message']))]
-    context.repair('read', 'document-reader', f'Build the inventory of {found["main"]}. The program '
-                   f'has listed files, macros and displayed equations with their lines in '
-                   f'{documents.SCAN}', check)
+    images = f'images of the {len(pages)} pages are in {pdf.PAGES}/ as 1.png to {len(pages)}.png'
+    if found['main'].endswith('.pdf'):
+        task = (f'Build the inventory of the PDF {found["main"]}; the {images}. The program has listed '
+                f'scanned pages, columns and printed equation numbers in {documents.SCAN}')
+    else:
+        task = (f'Build the inventory of {found["main"]}. The program has listed files, macros and '
+                f'displayed equations with their lines in {documents.SCAN}')
+        if pages:
+            task += (f'. The PDF {found["pdf"]["path"]} is a version of the same document; the {images}. '
+                     'Compare the two and list each difference')
+    context.repair('read', 'document-reader', task, check)
     return 'The inventory is complete', [f for f in check() if f['severity'] != 'blocking']
 
 
@@ -686,6 +703,9 @@ def _formalize(context):
                     findings.append(finding('CS-21', 'blocking', f'{item["id"]} is not in the '
                                             'document, but no question tells the user about it',
                                             [item['id']]))
+        findings += documents.check_questions(read_json(root / INVENTORY) or {'differences': []},
+                                              data['issues'])
+        findings += documents.check_places(root, data)
         have = documents.sources(root)
         if {d['path']: d['sha256'] for d in data['metadata']['documents']}.items() - have.items():
             findings.append(finding('ST-01', 'blocking', 'metadata.documents does not name the '

@@ -23,6 +23,7 @@
 | CS-17 | Tables contradict each other | Automatic | One variable listed as exogenous and endogenous, or twice, or for the wrong agent |
 | CS-18 | Differs from a named reference | Reading | Compare each equation with the cited one, term by term. Only for references that the user supplied |
 | CS-19 | Fails with numbers | Automatic if values exist | Insert the steady-state values of document or reference. Both sides must agree |
+| — | Payment named by a market **and** by a later event | None | No error: the program lets only the later event pay. Do not ask about it |
 | CS-20 | Topic missing, or a question without a decision | Reading; open questions automatic | Use the list below |
 | CS-21 | Supplied, but not said | Automatic | An item with status `inferred` that no question names |
 

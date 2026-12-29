@@ -3,13 +3,16 @@
 ``scan`` reads LaTeX without compiling it. It finds included files, macros and
 displayed equations with their lines; understanding them is the work of the
 document reader. Its result is compared with the inventory, so that no
-equation is lost unnoticed.
+equation is lost unnoticed. For a PDF, ``pdf`` finds the pages and the printed
+equation numbers.
 """
 import io
 import re
 import zipfile
+from collections import Counter
 from pathlib import Path
 
+from . import pdf
 from .project import (INVENTORY, ProjectError, digest, finding, read_json, schema_findings,
                       write_json)
 
@@ -67,7 +70,7 @@ def store(root, name, data):
         if suffix not in TEXT | IMAGES:
             kind = {'.docx': 'Word', '.odt': 'ODT'}.get(suffix)
             raise ProjectError('UNKNOWN_TYPE', f'{kind} documents cannot be read in this version. '
-                               'Please supply the LaTeX file' if kind else
+                               'Please supply the LaTeX file or a PDF' if kind else
                                f'Files of type {suffix or "unknown"} are not used')
         targets[folder.joinpath(*parts)] = content
     for target, content in targets.items():
@@ -112,10 +115,24 @@ def main_file(root):
     if files:
         raise ProjectError('MAIN_FILE', 'Several files could be the main document: '
                            + ', '.join(p.name for p in files) + '. Keep only one model per project')
-    if any((Path(root) / SOURCE).rglob('*.pdf')):
-        raise ProjectError('MAIN_FILE', 'Only a PDF was supplied. This version reads LaTeX; please '
-                           'add the .tex file')
-    raise ProjectError('MAIN_FILE', 'No LaTeX document was found. Add the file with \\documentclass')
+    files = sorted((Path(root) / SOURCE).rglob('*.pdf'))
+    if len(files) == 1:
+        return files[0]
+    if files:
+        raise ProjectError('MAIN_FILE', 'Several PDF files could be the document: '
+                           + ', '.join(p.name for p in files) + '. Keep only one model per project')
+    raise ProjectError('MAIN_FILE', 'No model document was found. Add a LaTeX file with '
+                       '\\documentclass, or a PDF')
+
+
+def _same_document(root, main, figures):
+    """(the PDF version of a LaTeX document or None, PDF files that are not compared)."""
+    others = [p for p in sorted((Path(root) / SOURCE).resolve().rglob('*.pdf'))
+              if p.relative_to(root).as_posix() not in figures]
+    same = [p for p in others if p.stem == main.stem]
+    if not same and len(others) == 1:
+        same = others
+    return (same[0], [p for p in others if p != same[0]]) if len(same) == 1 else (None, others)
 
 
 def _find(base, main, name, suffixes):
@@ -202,10 +219,54 @@ def _equations(text, file):
     return found
 
 
-def scan(root):
-    """Files, macros and displayed equations of the LaTeX document."""
+def scan(root, fresh=False):
+    """What can be found in the document without understanding it.
+
+    LaTeX: files, macros and displayed equations. PDF: pages and printed equation numbers;
+    these come from the last ``write_scan`` unless ``fresh``. With ``fresh=None`` no PDF is
+    ever opened (web server); an unknown PDF is then left out.
+    """
     root = Path(root).resolve()
     main = main_file(root)
+    if main.suffix.lower() == '.pdf':
+        return {'main': main.relative_to(root).as_posix(),
+                'read_files': {main.relative_to(root).as_posix(): digest(main.read_bytes())},
+                'included_files': [], 'macros': {}, 'equations': [], 'instruction_like_text': [],
+                **_pdf(root, main, fresh)}
+    data = _scan_latex(root, main)
+    version, ignored = _same_document(root, main, {f['path'] for f in data['included_files']})
+    if ignored:
+        data['not_compared'] = [p.relative_to(root).as_posix() for p in ignored]
+    if version:
+        try:
+            found = _pdf(root, version, fresh)
+        except ProjectError as error:  # LaTeX is enough to go on
+            data.update(not_compared=[version.relative_to(root).as_posix()], pdf_problem=str(error))
+        else:
+            data['instruction_like_text'] += found.pop('instruction_like_text')
+            data.update(found)
+    return data
+
+
+def _pdf(root, path, fresh):
+    """{'pdf': pages of a PDF, 'instruction_like_text': [...]}"""
+    if not fresh:
+        known = read_json(root / SCAN) or {}
+        if known.get('pdf', {}).get('sha256') == digest(path.read_bytes()):
+            return {'pdf': known['pdf'], 'instruction_like_text': [
+                t for t in known['instruction_like_text'] if 'page' in t]}
+        if fresh is None:
+            return {'instruction_like_text': []}
+    pages, texts = pdf.read(root, path)
+    found = []
+    for number, text in enumerate(texts, 1):
+        for match in INSTRUCTION_RE.finditer(text):
+            line = text[text.rfind('\n', 0, match.start()) + 1:].split('\n')[0]
+            found.append({'file': pages['path'], 'page': number, 'text': line.strip()[:300]})
+    return {'pdf': pages, 'instruction_like_text': found}
+
+
+def _scan_latex(root, main):
     files, macros, equations, suspicious = [], {}, [], []
     seen = set()
 
@@ -255,13 +316,17 @@ def scan(root):
 
 
 def write_scan(root):
-    data = scan(root)
+    data = scan(root, fresh=True)
     write_json(Path(root) / SCAN, data)
     return data
 
 
+def _at(place):
+    return f'page {place["page"]}' if 'page' in place else f'line {place["line_start"]}'
+
+
 def file_findings(data):
-    """IN-01 to IN-04 and IN-08, from a scan."""
+    """IN-01 to IN-05 and IN-08, from a scan."""
     findings = []
     codes = {'input': ('IN-01', 'blocking', 'The included file'), 'figure': ('IN-02', 'warning',
              'The figure'), 'bibliography': ('IN-03', 'warning', 'The bibliography')}
@@ -276,17 +341,21 @@ def file_findings(data):
                                     f'{e["line_start"]}, is damaged: its beginning and end do not '
                                     'match. Compare it with your original',
                                     technical=f'{e["file"]}:{e["line_start"]}'))
+    for name in data.get('not_compared', []):
+        findings.append(finding('IN-05', 'warning', f'{name} was not compared with the LaTeX document. '
+                                + (data.get('pdf_problem') or 'If it is another version of it, give '
+                                   'both files the same name')))
     for t in data['instruction_like_text']:
-        findings.append(finding('IN-08', 'warning', f'{t["file"]}, line {t["line_start"]}, contains '
+        findings.append(finding('IN-08', 'warning', f'{t["file"]}, {_at(t)}, contains '
                                 f'text that looks like an instruction to a computer: "{t["text"]}". '
                                 'It is treated as text and not followed'))
     return findings
 
 
-def check_inventory(root):
+def check_inventory(root, open_pdf=True):
     """All intake checks: schema, coverage of the document, confidence, locations."""
     root = Path(root)
-    data = scan(root)
+    data = scan(root, fresh=False if open_pdf else None)
     findings = file_findings(data)
     try:
         inventory = read_json(root / INVENTORY)
@@ -300,10 +369,11 @@ def check_inventory(root):
     ids = [i['id'] for i in inventory['items']]
     for name in sorted({i for i in ids if ids.count(i) > 1}):
         findings.append(finding('ST-02', 'blocking', f'{name} is used for two items', [name]))
-    located = []
+    located, paged = [], []
     for item in inventory['items']:
         for place in item['locations']:
             if place['format'] == 'pdf':
+                paged.append((place, item))
                 continue
             path = (root / place['file']).resolve()
             last = place.get('line_end', place['line_start'])
@@ -330,10 +400,12 @@ def check_inventory(root):
                                             f'damaged place ({place}) and needs low confidence',
                                             [item['id']]))
     for t in data['instruction_like_text']:
-        if not any(i['type'] == 'instruction_like_text' and f == t['file']
-                   and a <= t['line_start'] <= b for f, a, b, i in located):
-            findings.append(finding('IN-08', 'blocking', f'The text in {t["file"]}, line '
-                                    f'{t["line_start"]}, that looks like an instruction must be '
+        if not (any(i['type'] == 'instruction_like_text' and p['page'] == t['page'] for p, i in paged)
+                if 'page' in t else
+                any(i['type'] == 'instruction_like_text' and f == t['file']
+                    and a <= t['line_start'] <= b for f, a, b, i in located)):
+            findings.append(finding('IN-08', 'blocking', f'The text in {t["file"]}, '
+                                    f'{_at(t)}, that looks like an instruction must be '
                                     'listed as instruction_like_text'))
     known = {f['path']: f['found'] for d in inventory['documents']
              for f in d.get('included_files', [])}
@@ -341,4 +413,134 @@ def check_inventory(root):
         if known.get(file['path']) != file['found']:
             findings.append(finding('IN-01', 'blocking', f'The inventory does not say correctly '
                                     f'whether the file "{file["path"]}" was found'))
+    if 'pdf' in data:
+        findings += _check_pages(data, inventory, paged)
+    findings += _check_differences(inventory, set(ids))
+    return findings
+
+
+def _check_pages(data, inventory, paged):
+    """A PDF: every page read, every numbered equation found, places that exist."""
+    findings, pages = [], data['pdf']['pages']
+    path, compared = data['pdf']['path'], data['pdf']['path'] != data['main']
+    entry = next((d for d in inventory['documents'] if d['path'] == path), None)
+    if entry is None or entry['format'] != 'pdf' or entry['main'] == compared:
+        return [finding('IN-09', 'blocking', f'The inventory does not list the PDF {path} as '
+                        + ('the version to compare with' if compared else 'the main document'))]
+    unread = [p['page'] for p in pages if p['page'] not in entry.get('pages_read', [])]
+    if unread:
+        findings.append(finding('IN-09', 'blocking', 'These pages of the PDF have not been read: '
+                                + ', '.join(map(str, unread))))
+    scanned = [p['page'] for p in pages if p['scanned']]
+    if entry.get('pages') != len(pages) or sorted(entry.get('scanned_pages', [])) != scanned:
+        findings.append(finding('IN-09', 'blocking', f'The PDF has {len(pages)} pages'
+                                + (f'; scanned are {", ".join(map(str, scanned))}' if scanned else
+                                   ', none of them scanned') + '. The inventory says something else'))
+    places = {}
+    for place, item in paged:
+        if place['document'] != path or place['page'] > len(pages):
+            findings.append(finding('IN-07', 'blocking', f'{item["id"]}: page {place["page"]} of '
+                                    f'{place["document"]} does not exist', [item['id']]))
+        elif place.get('equation_number'):
+            places.setdefault(_number(place['equation_number']), []).append((place['page'], item['id']))
+        elif item['type'] == 'equation' and not place.get('anchor_text'):
+            findings.append(finding('IN-07', 'blocking', f'{item["id"]} has no printed number. Give '
+                                    'the words just before it (anchor_text), so that it can be found '
+                                    'again', [item['id']]))
+    for difference in inventory['differences']:
+        place = difference['other_location']
+        if place.get('equation_number'):
+            places.setdefault(_number(place['equation_number']), []).append(
+                (place.get('page'), difference['main_item']))
+    printed = {n: p['page'] for p in pages for n in p['equation_numbers']}
+    for number, page in printed.items():
+        if number not in places:
+            findings.append(finding('IN-06', 'blocking', f'Equation ({number}) on page {page} of the '
+                                    'PDF ' + ('was not compared with the LaTeX document: no item names '
+                                              'its place in the PDF' if compared else
+                                              'is missing in the inventory')))
+        elif page not in {p for p, _ in places[number]}:
+            findings.append(finding('IN-07', 'blocking', f'Equation ({number}) is printed on page '
+                                    f'{page}, not on page {places[number][0][0]}',
+                                    sorted({i for _, i in places[number]})))
+    if not compared:
+        findings += _gaps(places)
+    return findings
+
+
+def _number(text):
+    return text.strip().strip('()').replace(' ', '')
+
+
+def _gaps(numbers):
+    """Equation numbers that were passed over; the only sign of a loss on scanned pages."""
+    series = {}
+    for number in numbers:
+        match = re.fullmatch(r'(.*?)(\d+)[a-z]?', number)
+        if match:
+            series.setdefault(match.group(1), set()).add(int(match.group(2)))
+    lost = [f'{prefix}{n}' for prefix, have in series.items()
+            for n in range(1, max(have)) if n not in have]
+    return [finding('IN-06', 'warning', 'The numbers of the equations have gaps. Compare with your '
+                    'document whether these exist: ' + ', '.join(f'({n})' for n in lost[:20]))] if lost else []
+
+
+def _check_differences(inventory, ids):
+    """IN-05: differences between LaTeX and PDF; the user is asked about each of them."""
+    findings = []
+    for d in inventory['differences']:
+        if d['main_item'] not in ids:
+            findings.append(finding('ST-01', 'blocking', f'A difference names {d["main_item"]}, which '
+                                    'is not in the inventory', [d['main_item']]))
+        findings.append(finding('IN-05', 'warning', f'LaTeX and PDF differ. {d["difference"]}. The '
+                                'LaTeX document is used, and you are asked about it',
+                                [d['main_item']]))
+    return findings
+
+
+def check_places(root, data):
+    """The places named in the specification exist in its documents."""
+    root = Path(root).resolve()
+    documents = {d['path']: d['format'] for d in data['metadata']['documents']}
+    pages = len((read_json(root / SCAN) or {}).get('pdf', {}).get('pages', []))
+    wrong = {}
+
+    def exists(place):
+        if documents.get(place['document']) != place['format']:
+            return False
+        if place['format'] == 'pdf':
+            return place['page'] <= pages
+        path = (root / place['file']).resolve()
+        return (root / SOURCE).resolve() in path.parents and path.is_file() and \
+            place.get('line_end', place['line_start']) <= _text(path).count('\n') + 1
+
+    def look(value, name):
+        if isinstance(value, dict):
+            name = value.get('id', name)
+            for place in value.get('locations', []):
+                if not exists(place):
+                    wrong.setdefault(f'{place.get("file", place["document"])}, {_at(place)}',
+                                     []).append(name)
+            value = list(value.values())
+        if isinstance(value, list):
+            for v in value:
+                look(v, name)
+    look(data, 'the model')
+    return [finding('IN-07', 'blocking', f'The place {place}, given for {", ".join(names[:5])}, does not '
+                    'exist in the documents of this project', names[:20])
+            for place, names in wrong.items()]
+
+
+def check_questions(inventory, issues):
+    """Exactly one question for each difference between LaTeX and PDF (DOC-09)."""
+    asked = {i['id'] for i in issues if i['category'] == 'source_difference'}
+    named = Counter(d.get('issue') for d in inventory['differences'])
+    findings = [finding('IN-05', 'blocking', 'No question of the kind source_difference tells the user '
+                        f'about this difference between LaTeX and PDF: {d["difference"]}. Write the '
+                        'question, and its name into "issue" of the difference', [d['main_item']])
+                for d in inventory['differences'] if d.get('issue') not in asked]
+    findings += [finding('IN-05', 'blocking', f'The question {name} is about a difference between LaTeX '
+                         'and PDF, but the inventory names ' + ('no such difference' if not named[name]
+                                                                else 'it for several differences'),
+                         [name]) for name in sorted(asked) if named[name] != 1]
     return findings

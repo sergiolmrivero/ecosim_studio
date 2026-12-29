@@ -177,18 +177,29 @@
     }, { once: true });
   }
 
+  /** Line in the LaTeX file, or a link to the image of the PDF page. */
+  function place(location) {
+    if (location.line_start) return h('div', { text: `line ${location.line_start}` });
+    const url = projectUrl(`/documents/pages/${location.page}.png?token=${encodeURIComponent(window.Studio.token)}`);
+    return h('div', {}, h('a', { href: url, target: '_blank', rel: 'noopener', text: `page ${location.page}` }),
+      location.equation_number ? ` (${location.equation_number.replace(/[()]/g, '')})` : '');
+  }
+
   function documentCard() {
     const input = h('input', { type: 'file', multiple: true, accept: '.tex,.bib,.bbl,.sty,.cls,.png,.jpg,.jpeg,.pdf,.eps,.svg,.zip', 'aria-label': 'Files of the model document' });
     input.addEventListener('change', () => upload([...input.files]).catch(fail));
     const items = T.inventory && T.inventory.inventory ? T.inventory.inventory.items : [];
+    const differences = items.length ? T.inventory.inventory.differences : [];
     const doubtful = items.filter((i) => i.confidence === 'low');
-    return card('Document', h('p', { class: 'muted small', text: 'A LaTeX file, or a ZIP archive with included files and figures. Your files are not changed.' }),
+    return card('Document', h('p', { class: 'muted small', text: 'A LaTeX file, a PDF, or a ZIP archive with included files and figures. If you add both versions, LaTeX is used and the differences are shown. Your files are not changed.' }),
       input, h('ul', { class: 'small' }, T.flow.files.map((f) => h('li', { class: 'mono', text: f.replace('docs/source/', '') }))),
       items.length ? h('details', {}, h('summary', { text: `${items.length} items were read, ${doubtful.length} with doubt` }),
         h('table', { class: 'data' }, h('tbody', {}, items.map((i) => h('tr', {}, h('td', { text: i.id }),
           h('td', { class: 'mono', text: i.content.slice(0, 300) }),
-          h('td', { text: (i.locations[0].line_start ? `line ${i.locations[0].line_start}` : `page ${i.locations[0].page}`) }),
-          h('td', { text: i.confidence === 'low' ? `! doubt: ${(i.doubts || []).join('; ')}` : i.confidence })))))) : null);
+          h('td', {}, i.locations.map(place)),
+          h('td', { text: i.confidence === 'low' ? `! doubt: ${(i.doubts || []).join('; ')}` : i.confidence })))))) : null,
+      differences.length ? h('div', {}, h('p', {}, h('strong', { text: 'LaTeX and PDF differ:' })),
+        h('ul', { class: 'small' }, differences.map((d) => h('li', {}, `${d.main_item}: ${d.difference} `, place(d.other_location))))) : null);
   }
 
   function settingsCard() {

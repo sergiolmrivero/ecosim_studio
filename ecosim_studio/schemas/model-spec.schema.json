@@ -235,7 +235,7 @@
         "rationing": {"type": "object", "required": ["demand_order", "residual_demand"], "additionalProperties": false,
           "properties": {"demand_order": {"enum": ["random", "listed"]}, "residual_demand": {"enum": ["try_observed_partners", "unsatisfied"]}, "budget_limited": {"type": "boolean"}}},
         "price_rule": {"enum": ["posted_by_supplier", "posted_by_demander", "average_of_both"]},
-        "settlement": {"type": "array", "minItems": 1, "items": {"$ref": "common.schema.json#/$defs/name"}, "description": "Transactions made by each trade"},
+        "settlement": {"type": "array", "minItems": 1, "items": {"$ref": "common.schema.json#/$defs/name"}, "description": "Transactions that pay the trades of this market. A transaction that a phase of agents names in its actions is paid there and not by the market, so it is never paid twice."},
         "provenance": {"$ref": "common.schema.json#/$defs/provenance"}
       }
     },

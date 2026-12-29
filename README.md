@@ -23,7 +23,7 @@ A local web application for [ABMEcoSim](https://pypi.org/project/ABMEcoSim/) mod
    - distribution across agents in one period (histogram, Gini, largest share);
    - aggregated or raw CSV.
 
-4. **From a model document**: supply the LaTeX file of a macroeconomic model, and let Claude agents
+4. **From a model document**: supply the LaTeX file or the PDF of a macroeconomic model, and let Claude agents
    turn it into a specification that you approve, and then into a verified Python model. See
    [below](#from-a-model-document-to-a-model).
 
@@ -66,12 +66,12 @@ python run_studio.py --open      # workspace in ./workspace, next to run_studio.
 
 ## From a model document to a model
 
-Choose **Start from a model document**, add your `.tex` file (or a ZIP archive with included files), and
+Choose **Start from a model document**, add your `.tex` file, a PDF, or a ZIP archive with included files, and
 follow the nine steps on the tab *Specification*:
 
 | Step | What happens | What you do |
 |---|---|---|
-| Read the document | A Claude agent lists every equation, table and definition with its line | Agree that the document is sent to Claude, and set a budget |
+| Read the document | A Claude agent lists every equation, table and definition with its line or page | Agree that the document is sent to Claude, and set a budget |
 | Write the specification | Economic agents, variables, equations, markets, payments, order of events | |
 | Check the economics | Contradictions, missing definitions, signs and timing become questions | Answer them |
 | Approve | | Compare the items with your document, confirm and approve them |
@@ -91,7 +91,11 @@ approval of that equation. The accounts of the model must close in every period 
   use this function for a document that you may not share. Everything else works without Claude.
 - **With Claude Code instead of a key.** `ecosimstudio claude-setup <project>` prepares a project for work
   in [Claude Code](https://code.claude.com/docs) with your own login. The same program checks the work.
-- **Limits of this version.** LaTeX only (PDF, Word and ODT follow); random matching in markets;
+- **PDF.** The Claude agent reads equations from images of the pages, also of scanned ones. The program
+  checks that no page and no numbered equation was passed over, but not whether each sign was read
+  correctly: compare the items with the page, which opens with one click. LaTeX is safer. If you add
+  both, LaTeX is used, and you are asked about each difference.
+- **Limits of this version.** LaTeX and PDF (Word and ODT follow); random matching in markets;
   calibration by direct assignment of values. In such a project the forms of the tabs Model and Scenarios
   are read-only: change the specification.
 - **Generated code runs on your computer** in a separate process with limits of time and memory. This
@@ -186,6 +190,8 @@ ecosim_studio/
 │   ├── codegen.py         generation of the agents/ and spaces/ skeletons
 │   ├── codegen_templates.json  text of the skeletons (code lines, comments, messages)
 │   ├── migrate.py         conversion of projects written for EcoSimpy
+│   ├── documents.py, pdf.py  model documents: files, equations, page images
+│   ├── workflow.py        the nine stages from a document to a model
 │   ├── runner.py          runs one simulation in a subprocess
 │   ├── results.py         executions (start, status, cancel) and dashboard data
 │   └── static/            index.html, app.css, app.js, charts.js (SVG, no dependencies)

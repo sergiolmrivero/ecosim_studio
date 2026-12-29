@@ -19,11 +19,12 @@ Work in this order. Save and call `validate_spec` after each step.
 2. **Economic agents:** one entry per type. Types with common equations get a `base`.
 3. **Symbols:** a stock that belongs to the balance sheet names its place in `balance_sheet`. List all symbols of the inventory. For each, find its definition. Create variables and parameters with owner, unit, stock or flow, timing. Write the author's symbol in `symbol`, other spellings in `aliases`.
 4. **Equations:** for each, write `latex` as printed, inputs with time index, output, cases and `expression`. Add at least one example with simple numbers, **calculated by hand from the LaTeX**, and one for each case.
-5. **Markets:** sides, matching rule, partners observed, price rule, rationing, settlement.
+5. **Markets:** sides, matching rule, partners observed, price rule, rationing, settlement. If trades are paid in a later event, name the payment in the market and in that event; only the event pays it.
 6. **Instruments and transactions:** for each payment write all effects on all balance sheets, including banks and reserves. Use the patterns of the `sfc-accounting` skill if it is available.
 7. **Order of events:** one phase per event, with actors and actions. A phase must not have the name of a variable or an equation: `hiring_plans`, not `labor_demand`. Every variable is calculated before it is used, or used with a lag.
 8. **Initial values and scenarios:** constants and distributions from the document; `calibrated` where a value must come from calibration; `computed` for variables that the model calculates.
-9. Fill `used_in` in the inventory. An item without use needs a reason in the handover.
+9. **Differences between LaTeX and PDF:** write what the LaTeX file says. For each entry of `differences` in the inventory create exactly one issue of the category `source_difference`, blocking, with both versions as options, and write its name into `issue` of that entry (IN-05). Say in the question what changes in the economy.
+10. Fill `used_in` in the inventory. An item without use needs a reason in the handover.
 
 ## Read or inferred
 
@@ -47,6 +48,7 @@ Work in this order. Save and call `validate_spec` after each step.
 - Every endogenous variable is the output of exactly one equation, market or ledger operation, or has an issue.
 - Every example was calculated from the equation, not from the expression, with at least six significant digits.
 - Every item with the status `inferred` is named in an issue (CS-21).
+- Every location names a document of this project and a page or line that exists (IN-07).
 
 ## Stop and ask the user when
 

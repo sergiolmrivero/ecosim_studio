@@ -14,14 +14,14 @@ import sys
 import threading
 import time
 
-from . import checks, documents, guard, spec as specification, workflow
+from . import checks, documents, guard, pdf, spec as specification, workflow
 from .project import (HERE, INVENTORY, SPEC, STATE, ProjectError, is_spec_project, read_json,
                       write_json)
 from .projects import check_name
 
 HTTP = {'NO_CONSENT': 403, 'BUDGET': 402, 'NOT_READY': 409, 'BUSY': 409, 'CONFLICT': 409,
         'OPEN_ITEMS': 422, 'BAD_INPUT': 422, 'TOO_LARGE': 413, 'UNKNOWN_TYPE': 415, 'NO_CLAUDE': 503,
-        'SPEC_MISSING': 404, 'NOT_FOUND': 404, 'APPROVAL_REQUIRED': 409, 'STATIC_CHECK_FAILED': 409,
+        'NO_PDF': 503, 'SPEC_MISSING': 404, 'NOT_FOUND': 404, 'APPROVAL_REQUIRED': 409, 'STATIC_CHECK_FAILED': 409,
         'NOT_CALIBRATED': 409}
 RUN_RE = re.compile(r'^[a-z_]+_\d{8}_\d{6}_\d{6}$')
 BASE = '/api/projects/<project>'
@@ -45,6 +45,11 @@ class Jobs:
             command.append('--more-attempts')
         with self.lock:
             old = self.running.get(str(root))
+            if old and not workflow.lock_of(root):  # the stage has ended, its process almost
+                try:
+                    old[0].wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    pass
             if old and old[0].poll() is None or workflow.lock_of(root):
                 raise ProjectError('BUSY', 'Work is already going on in this project')
             process = subprocess.Popen(command, cwd=str(HERE.parent), stdout=subprocess.DEVNULL,
@@ -143,11 +148,20 @@ def register(route):
             raise ProjectError('BAD_INPUT', 'The file is empty')
         return {'files': documents.store(root, q.get('name', ''), body)}
 
+    @route('GET', f'{BASE}/documents/pages/<page>')
+    def page(studio, q, body, project, page):
+        """Image of a page, e.g. 3.png, as the document reader saw it."""
+        path = root_of(studio, project) / pdf.PAGES / page
+        if not re.fullmatch(r'\d{1,4}\.png', page) or not path.is_file():
+            raise ProjectError('NOT_FOUND', 'There is no image of this page')
+        return 'image/png', path.read_bytes(), None
+
     @route('GET', f'{BASE}/inventory')
     def inventory(studio, q, body, project):
         root = root_of(studio, project)
         data = read_json(root / INVENTORY)
-        return {'inventory': data, 'findings': documents.check_inventory(root) if data else [],
+        return {'inventory': data, 'findings': documents.check_inventory(root, open_pdf=False) if data
+                else [],
                 'files': list(documents.sources(root))}
 
     @route('GET', f'{BASE}/workflow')
