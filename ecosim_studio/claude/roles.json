@@ -1,0 +1,7 @@
+{
+  "document-reader": ["read-latex-model", "read-pdf-model", "formalize-model"],
+  "model-reviewer": ["model-consistency", "sfc-accounting"],
+  "code-generator": ["abmecosim-reference", "generate-equations", "generate-agents", "generate-markets", "sfc-accounting"],
+  "verifier": ["verify-model", "run-and-analyse", "abmecosim-reference", "sfc-accounting"],
+  "calibrator": ["calibrate-model", "abmecosim-reference"]
+}

@@ -344,3 +344,25 @@ pre.code .syn-self { color: var(--syn-self); }
 pre.code .syn-decorator { color: var(--syn-decorator); }
 .toolbar.notice { background: var(--surface-2); border: 1px solid var(--border); border-left: 3px solid var(--warning);
   border-radius: 6px; padding: 6px 10px; }
+
+/* Specification tab */
+.spec-steps { list-style: none; display: flex; flex-wrap: wrap; gap: 6px; padding: 0; margin: 0 0 14px; }
+.spec-steps li { flex: 1 1 110px; display: flex; flex-direction: column; padding: 8px 10px; background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px; font-size: 13px; }
+.spec-steps li.next { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.spec-steps .sign { font-weight: 700; }
+.spec-steps .done .sign { color: var(--good-text); }
+.spec-steps .failed .sign, .spec-steps .needs_user .sign { color: var(--critical-text); }
+.spec-row { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; margin: 8px 0; }
+.spec-message { white-space: pre-wrap; }
+.spec-findings { padding-left: 18px; }
+.spec-findings .blocking strong { color: var(--critical-text); }
+.spec-events { list-style: none; padding: 0; margin: 0; font-size: 13px; max-height: 260px; overflow: auto; }
+.spec-events li { padding: 3px 0; border-bottom: 1px solid var(--grid); overflow-wrap: anywhere; }
+.spec-events .event-finding, .spec-events .event-refused { color: var(--critical-text); }
+.spec-option { display: flex; gap: 8px; align-items: baseline; margin: 6px 0; }
+.spec-permission { border-left: 3px solid var(--warning); padding-left: 12px; margin: 10px 0; }
+.spec-part { margin: 6px 0; }
+.spec-part summary { cursor: pointer; padding: 4px 0; }
+.spec-part table { width: 100%; }
+.spec-part td { vertical-align: top; overflow-wrap: anywhere; }
+.spec-part td.nowrap { white-space: nowrap; }

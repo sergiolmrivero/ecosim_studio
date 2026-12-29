@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ecosimstudio.local/schemas/verification-report.schema.json",
+  "title": "Verification report",
+  "type": "object",
+  "required": ["schema_version", "spec_hash", "result", "groups"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {"type": "string"}, "schema_version": {"const": "1.0"},
+    "spec_hash": {"$ref": "common.schema.json#/$defs/hash"},
+    "execution": {"type": ["string", "null"], "description": "Execution whose output was checked"},
+    "result": {"enum": ["passed", "passed_with_warnings", "failed"]},
+    "groups": {"type": "array", "minItems": 1, "items": {
+      "type": "object", "required": ["group", "result", "checks_run"], "additionalProperties": false,
+      "properties": {
+        "group": {"enum": ["static", "unit", "accounting", "reproducibility", "economic", "empirical"]},
+        "result": {"enum": ["passed", "warning", "failed", "not_run"]},
+        "checks_run": {"type": "integer", "minimum": 0},
+        "reason_not_run": {"type": "string"},
+        "findings": {"type": "array", "items": {"$ref": "common.schema.json#/$defs/economic_message"}}
+      },
+      "allOf": [
+        {"if": {"properties": {"result": {"const": "not_run"}}}, "then": {"required": ["reason_not_run"]}},
+        {"if": {"properties": {"result": {"const": "failed"}}}, "then": {"required": ["findings"], "properties": {"findings": {"minItems": 1}}}}
+      ]
+    }}
+  }
+}

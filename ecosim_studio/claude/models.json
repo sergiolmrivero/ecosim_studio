@@ -1,0 +1,7 @@
+{
+  "default": "claude-opus-5-6",
+  "choices": [
+    {"id": "claude-opus-5-6", "label": "Opus", "note": "Best quality; higher cost"},
+    {"id": "claude-sonnet-5-6", "label": "Sonnet", "note": "Lower cost; may need more corrections"}
+  ]
+}

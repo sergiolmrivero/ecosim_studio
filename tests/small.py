@@ -1,0 +1,111 @@
+"""The small monetary economy, ready at each point of the workflow (test helper)."""
+import json
+import shutil
+from pathlib import Path
+
+from ecosim_studio import documents, generate, guard, spec, validation
+from ecosim_studio.project import SPEC, digest, record_approval, write_json
+
+SMALL = Path(__file__).resolve().parent / 'small_model'
+CODE = SMALL / 'code'
+TEX = 'docs/source/model.tex'
+
+
+def read_spec(status='confirmed'):
+    """The reference specification; ``status`` 'read' gives it as an agent writes it."""
+    data = json.loads((SMALL / SPEC).read_text(encoding='utf-8'))
+    if status != 'confirmed':
+        def change(value):
+            if isinstance(value, dict):
+                if value.get('status') == 'confirmed' and 'confidence' in value:
+                    value['status'] = status if value.get('locations') else 'inferred'
+                    if value['status'] == 'inferred':
+                        value.setdefault('note', 'Needed to run the model')
+                for v in value.values():
+                    change(v)
+            elif isinstance(value, list):
+                for v in value:
+                    change(v)
+        change(data)
+    return data
+
+
+def inventory(root):
+    """What a document reader would write for the small document."""
+    data = documents.scan(root)
+    named = {}
+    for e in read_spec()['equations']:
+        for place in e['provenance'].get('locations', []):
+            named.setdefault(place['line_start'], e['id'].replace('.', '_'))
+    items = []
+    for number, e in enumerate(data['equations'], 1):
+        items.append({'id': named.get(e['line_start']) or f'equation_{number}', 'type': 'equation',
+                      'content': e['content'], 'confidence': 'low' if e['damaged'] else 'high',
+                      'locations': [{'document': data['main'], 'format': 'latex', 'file': e['file'],
+                                     'line_start': e['line_start'], 'line_end': e['line_end']}]})
+    for number, t in enumerate(data['instruction_like_text'], 1):
+        items.append({'id': f'instruction_{number}', 'type': 'instruction_like_text',
+                      'content': t['text'], 'confidence': 'high',
+                      'locations': [{'document': data['main'], 'format': 'latex', 'file': t['file'],
+                                     'line_start': t['line_start']}]})
+    return {'schema_version': '1.0', 'documents': [{
+        'path': data['main'], 'format': 'latex', 'main': True, 'status': 'complete',
+        'sha256': digest((Path(root) / data['main']).read_bytes()),
+        'included_files': data['included_files'], 'macros': data['macros']}],
+        'items': items, 'differences': []}
+
+
+def new(target):
+    """A project with the document only."""
+    target = Path(target)
+    (target / 'docs/source').mkdir(parents=True)
+    shutil.copy2(SMALL / TEX, target / TEX)
+    return target
+
+
+def with_spec(target, change=None, approve=True):
+    """A project with the reference specification, approved."""
+    root = new(target)
+    data = read_spec()
+    if change:
+        change(data)
+    write_json(root / SPEC, data)
+    if approve:
+        spec.approve(root, 'Test', spec.content_hash(data))
+    return root
+
+
+def function(source, name):
+    """Text of 'Class.function' in a source, with its decorators."""
+    node = generate.units(source)[name]
+    start = min([node.lineno, *(d.lineno for d in node.decorator_list)]) - 1
+    return '\n'.join(source.split('\n')[start:node.end_lineno])
+
+
+def reference(path, name):
+    return function((CODE / path).read_text(encoding='utf-8'), name)
+
+
+def with_code(target, change=None, replace=None, allow=True):
+    """A complete model. ``replace``: {path: (old text, new text)} plants an error."""
+    root = with_spec(target, change)
+    generate.write_configuration(root)
+    generate.write_skeleton(root)
+    for file in CODE.rglob('*.py'):
+        relative = file.relative_to(CODE).as_posix()
+        text = file.read_text(encoding='utf-8')
+        for old, now in [(replace or {}).get(relative, ('', ''))]:
+            if old:
+                assert text.count(old) >= 1, (relative, old)
+                text = text.replace(old, now, 1)
+        (root / relative).write_text(text, encoding='utf-8')
+        guard.after_write(root, 'code-generator', 'Write', {'file_path': str(root / relative)})
+    if allow:
+        allow_run(root)
+    return root
+
+
+def allow_run(root):
+    record_approval(root, 'first_run', validation.imported_modules(root, None), 'Test')
+
+

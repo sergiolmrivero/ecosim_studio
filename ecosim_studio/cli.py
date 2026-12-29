@@ -6,15 +6,19 @@
     ecosim-studio --link   path/to/models/Kaldor_Schumpeter   # edit in place
     ecosimstudio migrate path/to/project   # convert to ABMEcoSim (see migrate.py)
 
-The commands ``ecosim-studio`` and ``ecosimstudio`` are the same. Same as ``python -m ecosim_studio``. Use the Python interpreter of the
-environment where ABMEcoSim is installed.
+Projects made from a model document have more commands: status, stage, check,
+run, calibrate, decide, confirm, approve, allow, claude-setup (commands.py).
+
+The commands ``ecosim-studio`` and ``ecosimstudio`` are the same, and the same as
+``python -m ecosim_studio``. Use the Python interpreter of the environment where
+ABMEcoSim is installed.
 """
 import argparse
 import sys
 import webbrowser
 from pathlib import Path
 
-from . import __version__, migrate
+from . import __version__, commands, migrate
 from .projects import StudioError, Workspace
 from .server import serve
 
@@ -40,10 +44,17 @@ def main(argv=None, default_workspace=None):
         except (StudioError, migrate.MigrationError) as error:
             print(f'Error: {error}', file=sys.stderr)
             return 1
+    if argv[:1] and argv[0] in commands.NAMES:
+        try:
+            return commands.main(argv, _find_project(default_workspace))
+        except StudioError as error:
+            print(f'Error: {error}', file=sys.stderr)
+            return 1
 
     parser = argparse.ArgumentParser(
         prog='ecosimstudio', description='EcoSimStudio',
-        epilog='To convert a project to ABMEcoSim: ecosimstudio migrate <project>')
+        epilog='Other commands: migrate, ' + ', '.join(commands.NAMES[:-2])
+        + '. Help: ecosimstudio <command> --help')
     parser.add_argument('--version', action='version', version=f'%(prog)s {__version__}')
     parser.add_argument('--host', default='127.0.0.1')
     parser.add_argument('--port', type=int, default=8765)

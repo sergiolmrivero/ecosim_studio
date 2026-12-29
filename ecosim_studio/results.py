@@ -14,9 +14,11 @@ import math
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import threading
+import time
 from collections import OrderedDict
 from pathlib import Path
 
@@ -52,12 +54,39 @@ def framework(metadata):
     return next((name for name in ('ABMEcoSim', 'EcoSimpy') if name in metadata), None)
 
 
+SECRET_RE = re.compile(r'KEY|TOKEN|SECRET|PASSW|CREDENTIAL|AUTH|ANTHROPIC|CLAUDE', re.IGNORECASE)
+
+
+def clean_environment(**more):
+    """Environment for generated code: without anything that looks like a key."""
+    return {**{k: v for k, v in os.environ.items() if not SECRET_RE.search(k)}, **more}
+
+
+def _is_running(status):
+    """Is the process alive that another program started?"""
+    if status.get('state') == 'starting':  # its number is not written yet
+        age = dt.datetime.now() - dt.datetime.fromisoformat(status['created'])
+        return age.total_seconds() < 15
+    if status.get('state') != 'running' or not status.get('pid'):
+        return False
+    if os.name == 'nt':
+        return False
+    try:
+        os.kill(status['pid'], 0)
+        command = Path(f'/proc/{status["pid"]}/cmdline')
+        # the number may belong to another program by now
+        return not command.exists() or b'ecosim_studio.runner' in command.read_bytes()
+    except OSError:
+        return False
+
+
 class Executions:
     """Start and follow simulation subprocesses of the workspace."""
 
     def __init__(self, workspace):
         self.workspace = workspace
         self.processes = {}
+        self.started = set()  # by this program; the others are known by their process number
         self.lock = threading.Lock()
         self._cache = OrderedDict()
 
@@ -65,7 +94,8 @@ class Executions:
     # execution lifecycle
     # ------------------------------------------------------------------
 
-    def start(self, project, model_file, scenarios_file, seed=42, label=''):
+    def start(self, project, model_file, scenarios_file, seed=42, label='', options=None):
+        """Start a run. ``options``: further arguments of the runner, e.g. {'periods': 20}."""
         # relative paths inside the project: models/ and scenarios/ or any other folder
         model_file = project.resolve('models', model_file)
         scenarios_file = project.resolve('scenarios', scenarios_file)
@@ -80,14 +110,17 @@ class Executions:
             'seed': int(seed), 'created': dt.datetime.now().isoformat()}, indent=2),
             encoding='utf-8')
         log = open(exec_dir / 'log.txt', 'w', encoding='utf-8')
-        env = dict(os.environ, PYTHONUNBUFFERED='1', PYTHONDONTWRITEBYTECODE='1')
+        env = clean_environment(PYTHONUNBUFFERED='1', PYTHONDONTWRITEBYTECODE='1')
         process = subprocess.Popen(
             [sys.executable, '-m', 'ecosim_studio.runner', '--project', str(project.path),
              '--exec-dir', str(exec_dir), '--model', model_file,
-             '--scenarios', scenarios_file, '--seed', str(int(seed))],
+             '--scenarios', scenarios_file, '--seed', str(int(seed)),
+             *(text for name, value in (options or {}).items() if value is not None
+               for text in (f'--{name.replace("_", "-")}', str(value)))],
             cwd=str(APP_DIR), stdout=log, stderr=subprocess.STDOUT, env=env)
         with self.lock:
             self.processes[(project.name, exec_id)] = (process, log)
+            self.started.add((project.name, exec_id))
         return exec_id
 
     def _dir(self, project_name, exec_id):
@@ -114,7 +147,8 @@ class Executions:
     def status(self, project_name, exec_id, log_lines=40):
         path = self._dir(project_name, exec_id)
         status = json.loads((path / 'status.json').read_text(encoding='utf-8'))
-        alive = self._poll(project_name, exec_id)
+        alive = self._poll(project_name, exec_id) or (
+            (project_name, exec_id) not in self.started and _is_running(status))
         if status.get('state') in ('starting', 'running') and not alive:
             status.update(state='error', error=status.get('error')
                           or 'O processo terminou sem concluir (interrompido?)')
@@ -172,13 +206,20 @@ class Executions:
         self._dir(project_name, exec_id)
         with self.lock:
             entry = self.processes.get((project_name, exec_id))
-        if entry is None:
+        status = self.status(project_name, exec_id, log_lines=0)
+        while entry is None and status['state'] == 'starting':
+            time.sleep(0.1)  # started by another program, which will soon write its number
+            status = self.status(project_name, exec_id, log_lines=0)
+        if entry is not None:
+            entry[0].terminate()
+            try:
+                entry[0].wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                entry[0].kill()
+        elif status['state'] == 'running' and status.get('pid'):
+            os.kill(status['pid'], signal.SIGTERM)  # started by another program (Claude Code)
+        else:
             raise StudioError('The execution is not running')
-        entry[0].terminate()
-        try:
-            entry[0].wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            entry[0].kill()
         self._poll(project_name, exec_id)
         path = self._dir(project_name, exec_id)
         status = json.loads((path / 'status.json').read_text(encoding='utf-8'))

@@ -1,0 +1,353 @@
+% !TeX program = pdflatex
+% ======================================================================
+% EcoSimStudio: template for a model document
+%
+% HOW TO USE
+%  1. Copy this file and the figures you need into one folder.
+%  2. Replace the worked example in each section by your own model.
+%  3. Keep the section titles: they help the reader to find each part.
+%  4. Set \showinstructionsfalse below to hide the instructions.
+%
+% The worked example is a complete, very small model: households, firms,
+% one labor market and one goods market. All numbers fit together.
+% Based on nd-06_MacroeconomicModel.tex, with these additions: one symbol
+% per quantity, one table of symbols for every agent, units, rules for
+% every case, all payments with both sides, one order of events,
+% parameters with source, closing rules, and tables to check the accounts.
+% ======================================================================
+\documentclass[11pt]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[a4paper,margin=1in]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs,tabularx,array}
+\usepackage{enumitem}
+\usepackage[hidelinks]{hyperref}
+
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\setlist{nosep,leftmargin=*}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+\renewcommand{\arraystretch}{1.12}
+
+\newif\ifshowinstructions
+\showinstructionstrue            % <- \showinstructionsfalse hides them
+\newcommand{\instructions}[1]{\ifshowinstructions
+  \par\smallskip\noindent\fbox{\parbox{.97\textwidth}{\small\textbf{Instructions.} #1}}\par\smallskip\fi}
+
+\title{A Small Monetary Economy}
+\author{Your name}
+\date{Version 1}
+
+\begin{document}
+\maketitle
+
+\section{Introduction}
+\instructions{Say in a few sentences what the model is for. Give the length of
+one period and the papers on which the model is based. Say whether you follow
+them exactly or depart from them, and where.}
+
+The model shows how sales expectations, employment and spending interact when
+the quantity of money is fixed. \textbf{One period is a quarter.} The model has no
+credit, no government and no capital goods. It is not taken from a paper; the
+expectation rule is the usual adaptive one.
+
+\section{Agents}
+\instructions{List every type of agent with the number of members and one
+sentence on its role. Include passive agents, such as an issuer of money: each
+financial asset needs somebody who owes it.}
+
+\begin{tabularx}{\textwidth}{llrY}
+\toprule
+Agent & Symbol & Number & Role\\
+\midrule
+Household & $h$ & 100 & Offers one unit of labor, consumes, owns the firms in equal shares\\
+Firm & $f$ & 10 & Hires workers, produces and sells the consumption good\\
+Issuer & $m$ & 1 & Passive; its only liability is the fixed stock of money\\
+\bottomrule
+\end{tabularx}
+
+\section{Symbols}
+\instructions{One table per agent, and one for parameters in
+Section~\ref{sec:parameters}. Use \emph{one symbol for one quantity}: do not use
+$k$ for a firm, for capital and for the last index of a sum. ``Stock'' is
+measured at the end of the period, ``flow'' during it. ``Decided by'' names the
+equation, market or payment that determines the variable; every variable needs one.}
+
+\subsection{Household}
+\begin{tabularx}{\textwidth}{llllY}
+\toprule
+Symbol & Meaning & Unit & Kind & Decided by\\
+\midrule
+$e_{ht}$ & 1 if employed, 0 if not & workers & state & Labor market\\
+$y_{ht}$ & Income & money & flow & Eq.~\eqref{eq:income}\\
+$p^e_{ht}$ & Expected price & money/good & price & Eq.~\eqref{eq:expected-price}\\
+$p_{ht}$ & Average price paid & money/good & price & Goods market\\
+$c^D_{ht}$ & Planned consumption & goods & flow & Eq.~\eqref{eq:consumption}\\
+$M_{ht}$ & Money held & money & stock & Payments\\
+\bottomrule
+\end{tabularx}
+
+\subsection{Firm}
+\begin{tabularx}{\textwidth}{llllY}
+\toprule
+Symbol & Meaning & Unit & Kind & Decided by\\
+\midrule
+$s^e_{ft}$ & Expected sales & goods & flow & Eq.~\eqref{eq:expected-sales}\\
+$y^D_{ft}$ & Planned output & goods & flow & Eq.~\eqref{eq:planned-output}\\
+$N^D_{ft}$ & Workers wanted & workers & count & Eq.~\eqref{eq:labor-demand}\\
+$N_{ft}$ & Workers employed & workers & count & Labor market\\
+$q_{ft}$ & Output & goods & flow & Eq.~\eqref{eq:output}\\
+$p_{ft}$ & Price & money/good & price & Eq.~\eqref{eq:price}\\
+$s_{ft}$ & Sales & goods & flow & Goods market\\
+$inv_{ft}$ & Inventories & goods & stock & Eq.~\eqref{eq:inventories}\\
+$Div_{ft}$ & Dividends & money & flow & Eq.~\eqref{eq:dividends}\\
+$M_{ft}$ & Money held & money & stock & Payments\\
+\bottomrule
+\end{tabularx}
+
+\section{Behavior}
+\instructions{Number every equation and give it a \texttt{\textbackslash label}.
+Write the time index of every variable: $t-1$ for the previous period. For rules
+with cases, make sure that every situation belongs to exactly one case. Write
+random numbers with their distribution and its parameters, and say whether a
+number is a variance or a standard deviation. Explain each equation in one sentence.}
+
+\subsection{Firms}
+Firms correct their sales expectation by a part of the last error:
+\begin{equation}
+s^e_{ft}=s^e_{ft-1}+\lambda\,(s_{ft-1}-s^e_{ft-1}).
+\label{eq:expected-sales}
+\end{equation}
+They plan enough output for expected sales and a reserve of inventories:
+\begin{equation}
+y^D_{ft}=\max\bigl(0,\;s^e_{ft}(1+\nu)-inv_{ft-1}\bigr).
+\label{eq:planned-output}
+\end{equation}
+Workers wanted follow from labor productivity. Fractions are rounded up:
+\begin{equation}
+N^D_{ft}=\bigl\lceil y^D_{ft}/\mu\bigr\rceil .
+\label{eq:labor-demand}
+\end{equation}
+The price is a markup over unit labor cost:
+\begin{equation}
+p_{ft}=(1+\theta)\,\frac{w}{\mu}.
+\label{eq:price}
+\end{equation}
+All employed workers produce:
+\begin{equation}
+q_{ft}=\mu N_{ft}.
+\label{eq:output}
+\end{equation}
+Inventories change by output less sales:
+\begin{equation}
+inv_{ft}=inv_{ft-1}+q_{ft}-s_{ft}.
+\label{eq:inventories}
+\end{equation}
+Firms distribute sales revenue less wages, if it is positive:
+\begin{equation}
+Div_{ft}=\max\bigl(0,\;p_{ft}s_{ft}-wN_{ft}\bigr).
+\label{eq:dividends}
+\end{equation}
+
+\subsection{Households}
+Income is the wage of this period and the dividends paid at the end of the last one:
+\begin{equation}
+y_{ht}=w\,e_{ht}+\frac{1}{H}\sum_{f}Div_{ft-1}.
+\label{eq:income}
+\end{equation}
+The expected price adapts like expected sales:
+\begin{equation}
+p^e_{ht}=p^e_{ht-1}+\lambda\,(p_{ht-1}-p^e_{ht-1}).
+\label{eq:expected-price}
+\end{equation}
+If a household bought nothing, $p_{ht}=p_{ht-1}$. Planned consumption depends on
+income and on money held at the end of the last period:
+\begin{equation}
+c^D_{ht}=\frac{\alpha_1y_{ht}+\alpha_2M_{ht-1}}{p^e_{ht}}.
+\label{eq:consumption}
+\end{equation}
+
+\section{Markets}
+\instructions{For each market say who demands and who supplies, how many partners
+one agent sees, how it chooses among them, who sets the price, and what happens
+to unmet demand and unsold supply. If the choice is random, give the probability
+as a formula. A function that is only named, such as $P=P(\Delta p)$, is not enough.}
+
+\begin{tabularx}{\textwidth}{lYY}
+\toprule
+ & Labor market & Goods market\\
+\midrule
+Demand & Firms, $N^D_{ft}$ & Households, $c^D_{ht}$\\
+Supply & All households, one unit each; contracts last one period & Firms, $inv_{ft-1}+q_{ft}$\\
+Matching & Random: firms in random order meet unemployed households in random order & Random: households in random order visit firms in random order\\
+Partners seen & All & All, until demand is met\\
+Price & Fixed wage $w$ & Posted by the firm, $p_{ft}$\\
+Limits & A firm hires at most $\lfloor M_{ft-1}/w\rfloor$ workers & A household spends at most the money it holds\\
+Unmet demand & Position stays empty & Lost\\
+Unsold supply & Household is unemployed & Becomes inventory\\
+\bottomrule
+\end{tabularx}
+
+\section{Payments}
+\instructions{List every payment with payer, receiver, amount and means of
+payment, and what happens if the payer has too little. Each payment has exactly
+one payer and one receiver. If your model has banks, say how reserves move when
+the two agents use different banks.}
+
+\begin{tabularx}{\textwidth}{lllYl}
+\toprule
+Payment & Payer & Receiver & Amount & Too little money\\
+\midrule
+Wage & Firm & Household & $w$ per worker & Cannot occur (hiring limit)\\
+Purchase & Household & Firm & Price $\times$ quantity & Buys less\\
+Dividend & Firm & Households, equal shares & Eq.~\eqref{eq:dividends} & Cannot occur\\
+\bottomrule
+\end{tabularx}
+
+\section{Order of events}
+\instructions{Give \emph{one} numbered list for one period, and no second list
+elsewhere. Every equation, market and payment must appear in it. A value can be
+used only after the event that determines it, or with the index $t-1$.}
+
+\begin{enumerate}
+\item Firms: expected sales \eqref{eq:expected-sales}, planned output \eqref{eq:planned-output}, workers wanted \eqref{eq:labor-demand}, price \eqref{eq:price}.
+\item Labor market.
+\item Firms produce \eqref{eq:output}.
+\item Firms pay wages.
+\item Households: income \eqref{eq:income}, expected price \eqref{eq:expected-price}, planned consumption \eqref{eq:consumption}.
+\item Goods market, with payment of each purchase.
+\item Firms: inventories \eqref{eq:inventories} and dividends \eqref{eq:dividends}; dividends are paid.
+\end{enumerate}
+
+\section{Parameters}
+\label{sec:parameters}
+\instructions{Give every parameter a value, a unit and a source. Classes:
+\emph{given} = chosen before the steady state; \emph{derived} = follows from it;
+\emph{free} = no effect on it. If a value is missing, write ``to be calibrated''.
+State whether rates are per year or per period.}
+
+\begin{tabularx}{\textwidth}{llrllY}
+\toprule
+Symbol & Meaning & Value & Unit & Class & Source\\
+\midrule
+$H$ & Households & 100 & 1 & given & Assumption\\
+$F$ & Firms & 10 & 1 & given & Assumption\\
+$\lambda$ & Weight of last error & 0.25 & 1 & free & Assumption\\
+$\nu$ & Inventories to expected sales & 0.10 & 1 & given & Assumption\\
+$\mu$ & Output per worker & 2 & goods/worker & given & Assumption\\
+$w$ & Wage & 1 & money/worker & given & Unit of account\\
+$\theta$ & Markup & 0.25 & 1 & given & Assumption\\
+$\alpha_1$ & Consumption out of income & 0.80 & 1 & given & Assumption\\
+$\alpha_2$ & Consumption out of money & 0.20 & 1 & derived & Steady state, Section~\ref{sec:initial}\\
+\bottomrule
+\end{tabularx}
+
+\section{Initial situation and steady state}
+\label{sec:initial}
+\instructions{Say how each stock and each past value starts: a number, a
+distribution with its parameters, or ``steady state''. If you give steady-state
+equations, derive them from the equations above and insert numbers as a test.}
+
+The economy starts in a stationary state with 90 employed households. Each firm
+has 9 workers, produces and sells 18 goods at the price $1.25\times 1/2=0.625$,
+and holds inventories of $0.1\times18=1.8$ goods. Total sales are
+$180\times0.625=112.5$, wages 90 and dividends 22.5. Constant money holdings
+require consumption to equal income:
+\begin{equation}
+\alpha_1 Y+\alpha_2 M_H=Y
+\quad\Rightarrow\quad
+\alpha_2=\frac{(1-\alpha_1)\,Y}{M_H}=\frac{0.2\times112.5}{112.5}=0.20 .
+\label{eq:steady-state}
+\end{equation}
+
+This holds for the averages. Because partners are random and workers are whole
+numbers, simulated employment is expected to settle slightly lower, at about 86.
+
+\begin{tabularx}{\textwidth}{lY}
+\toprule
+Variable & Initial value\\
+\midrule
+$M_{h}$ & 1.125 for each household\\
+$M_{f}$ & 9 for each firm, the wages of one period\\
+$inv_{f}$ & 1.8 for each firm\\
+$s_{f}$, $s^e_{f}$ & 18\\
+$p_{h}$, $p^e_{h}$ & 0.625\\
+$Div_{f}$ & 2.25\\
+\bottomrule
+\end{tabularx}
+
+\section{Accounts}
+\instructions{These two tables let the software, and you, check the model.
+Assets are positive and liabilities negative. Receipts are positive and payments
+negative. Rows of financial assets and all rows and columns of the second table
+must sum to zero. Total net worth must equal real assets.}
+
+\noindent\textbf{Balance sheet, initial situation}
+
+\smallskip
+\begin{tabular}{lrrrr}
+\toprule
+ & Households & Firms & Issuer & Sum\\
+\midrule
+Money & 112.5 & 90.0 & $-202.5$ & 0\\
+Inventories (at unit labor cost, 0.5) & 0 & 9.0 & 0 & 9.0\\
+\midrule
+Net worth & 112.5 & 99.0 & $-202.5$ & 9.0\\
+\bottomrule
+\end{tabular}
+
+\medskip
+\noindent\textbf{Transaction flows, one period in the steady state}
+
+\smallskip
+\begin{tabular}{lrrrr}
+\toprule
+ & Households & Firms & Issuer & Sum\\
+\midrule
+Consumption & $-112.5$ & 112.5 & 0 & 0\\
+Wages & 90.0 & $-90.0$ & 0 & 0\\
+Dividends & 22.5 & $-22.5$ & 0 & 0\\
+Change in money & 0 & 0 & 0 & 0\\
+\midrule
+Sum & 0 & 0 & 0 & 0\\
+\bottomrule
+\end{tabular}
+
+\section{Special situations}
+\instructions{Say what happens in each case, or write ``cannot occur'' with the
+reason. Models without such rules stop or give wrong results: an agent cannot
+pay; net worth is negative; a firm has no workers or nothing to sell; agents
+enter or leave.}
+
+\begin{itemize}
+\item \textbf{Payment not possible:} cannot occur, because hiring and purchases are limited by the money held.
+\item \textbf{Firm with $y^D_{ft}=0$:} hires nobody, sells from inventories, and pays dividends on the revenue.
+\item \textbf{Negative net worth:} cannot occur, since firms have no debt.
+\item \textbf{Entry and exit:} the number of agents is constant.
+\end{itemize}
+
+\section{Scenarios}
+\instructions{Describe the baseline and each experiment: which parameter
+changes, from which period, how many periods and how many runs with different
+random numbers. Say which results you want to see.}
+
+\begin{tabularx}{\textwidth}{lYrr}
+\toprule
+Scenario & Change & Periods & Runs\\
+\midrule
+Baseline & None & 100 & 20\\
+Higher markup & $\theta=0.30$ from period 20 & 100 & 20\\
+\bottomrule
+\end{tabularx}
+
+\medskip
+Results of interest: employment, output, inventories, money held by firms.
+
+\section{References}
+\instructions{Use a bibliography file in the same folder with a relative path.
+Name the equation numbers of a paper if your equations come from it.}
+
+None in this example.
+
+\end{document}

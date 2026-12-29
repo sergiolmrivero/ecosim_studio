@@ -1,0 +1,573 @@
+"""Files that follow from an approved specification without a language model.
+
+* configuration: models/model.json, scenarios/scenarios.json, config.json;
+* fixed parts of the code (model_template/) and utils/model_data.py;
+* skeletons: classes, names, arguments and documentation of equations, agents
+  and markets. Their bodies are written by the code generator; until then each
+  function stops with NotImplementedError and counts as unfinished.
+"""
+import ast
+import pprint
+import re
+from pathlib import Path
+
+from . import __version__
+from .project import (HERE, STATE, backup, digest, finding, read_json, write_json, write_text)
+from .spec import Spec, require_approved
+
+TEMPLATE = HERE / 'model_template'
+MODEL_DATA = 'utils/model_data.py'
+MANIFEST = f'{STATE}/manifest.json'
+CONFIG_FILES = ('models/model.json', 'scenarios/scenarios.json')
+CHANGE = 'change__'
+# observed variables that the templates calculate
+MARKET_VARIABLES = {'traded_quantity': 'Quantity traded', 'unmet_demand': 'Demand not satisfied',
+                    'unsold_supply': 'Supply not sold'}
+ACCOUNT_VARIABLES = {'accounting_gap': 'Largest gap in the accounts of the period',
+                     'gross_assets': 'Sum of all entries of the balance sheet'}
+
+
+def camel(name):
+    return ''.join(part.capitalize() for part in name.split('_'))
+
+
+def equations_class(owner):
+    return f'{camel(owner)}Equations'
+
+
+# ----------------------------------------------------------------------
+# configuration
+# ----------------------------------------------------------------------
+
+def model_json(spec):
+    spaces = {m['space_name']: {'space_type': m['class_name'], 'has_observer': True}
+              for m in spec.data['markets']}
+    spaces['National_Accounts'] = {'space_type': 'NationalAccounts', 'has_observer': True}
+    agents = {}
+    for a in spec.data['agents']:
+        places = {m['space_name']: True for m in spec.data['markets']
+                  if a['id'] in m['demand_side'] + m['supply_side']}
+        observed = any(v['observed'] for v in spec.variables_of(a['id']))
+        agents[a['prefix']] = {'agent_type': a['class_name'],
+                               'agent_spaces': {**places, 'National_Accounts': True},
+                               'no_of_agents': a['population']['value'], 'has_observer': observed}
+    agents['SEQ'] = {'agent_type': 'PeriodSequencer', 'agent_spaces': {}, 'no_of_agents': 1,
+                     'has_observer': False}
+    return {'simulation_name': spec.data['metadata']['model_id'],
+            'model_name': spec.data['metadata']['name'], 'simulation_parameters': {},
+            'schedule': {'Period': {'schedule_type': 'EventSchedule', 'ticks': True,
+                                    'sampling': True, 'tie_break': 'fifo',
+                                    'execution': 'serial'}},
+            'spaces': spaces, 'agents': agents}
+
+
+def variable_json(variable, initial):
+    """Entry of scenarios.json, or None for a calibrated value that is missing."""
+    more = {'observed': variable['observed'], 'description': variable['description']}
+    if initial['type'] == 'distribution':
+        return {'var_type': 'stochastic', 'var_dist': initial['dist'], **more}
+    if initial['type'] == 'calibrated':
+        return None
+    value = initial['value'] if initial['type'] == 'constant' else initial['placeholder']
+    return {'var_type': 'deterministic', 'var_value': value, **more}
+
+
+def scenarios_json(spec, existing=None):
+    """(contents, ids of calibrated variables without a value)."""
+    scenarios, missing = {}, set()
+    for s in spec.data['scenarios']:
+        old = (existing or {}).get('scenarios', {}).get(s['id'], {})
+        parameters = {'no_of_runs': s['runs'], 'no_of_steps': s['periods'], 'step_unit': 'step',
+                      'step_interval': 1, 'reset_each_run': True, 'reset_spaces_each_run': True}
+        now = {}
+        for change in s.get('changes', []):
+            if change.get('from_period') and change['value']['type'] == 'constant':
+                owner, name = change['variable'].split('.')
+                parameters[f'{CHANGE}{owner}__{name}__{change["from_period"]}'] = \
+                    change['value']['value']
+            else:
+                now[change['variable']] = change['value']
+
+        def block(variables, *place):
+            entries = {}
+            for v in variables:
+                entry = variable_json(v, now.get(v['id'], v['initial']))
+                if entry is None:  # the calibrated value lives in the existing file
+                    entry = old
+                    for key in (*place, v['code_name']):
+                        entry = entry.get(key, {})
+                    if not entry:
+                        missing.add(v['id'])
+                        continue
+                entries[v['code_name']] = entry
+            return entries
+
+        def technical(names):
+            return {n: {'var_type': 'deterministic', 'var_value': 0.0, 'observed': True,
+                        'description': text} for n, text in names.items()}
+        agents = {a['class_name']: block(spec.variables_of(a['id']), 'agents_init', a['class_name'])
+                  for a in spec.data['agents']}
+        agents['PeriodSequencer'] = {'phase_count': {
+            'var_type': 'deterministic', 'var_value': len(spec.phases), 'observed': False}}
+        scenarios[s['id']] = {
+            'scenario_type': 'Scenario', 'scenario_parameters': parameters,
+            'scenario_variables': {'Scenario': block(spec.variables_of('model'),
+                                                     'scenario_variables', 'Scenario')},
+            'spaces_init': {
+                **{m['space_name']: {**block(spec.variables_of(m['id']), 'spaces_init',
+                                             m['space_name']), **technical(MARKET_VARIABLES)}
+                   for m in spec.data['markets']},
+                'National_Accounts': technical(ACCOUNT_VARIABLES)},
+            'agents_init': agents}
+    return {'scenarios': scenarios}, sorted(missing)
+
+
+def write_configuration(root):
+    """Stage "generate configuration". Returns (paths written, missing variables)."""
+    from .projects import write_config
+    root = Path(root)
+    spec = require_approved(root)
+    written = []
+    existing = read_json(root / CONFIG_FILES[1])
+    scenarios, missing = scenarios_json(spec, existing)
+    model = model_json(spec)
+    old = read_json(root / CONFIG_FILES[0]) or {}
+    if old.get('simulation_parameters'):  # technical options belong to model.json
+        model['simulation_parameters'] = {k: v for k, v in old['simulation_parameters'].items()
+                                          if k == 'parallel_runs'}
+    for relative, data in zip(CONFIG_FILES, (model, scenarios)):
+        if read_json(root / relative) != data:
+            backup(root, relative, 'config')
+            write_json(root / relative, data)
+            written.append(relative)
+    for folder in ('runs', 'results', 'analisys', 'papers', 'calibration/requests',
+                   'calibration/reports'):
+        (root / folder).mkdir(parents=True, exist_ok=True)
+    if not (root / 'config.json').is_file():
+        write_config(root)
+        written.append('config.json')
+    return written, missing
+
+
+# ----------------------------------------------------------------------
+# fixed parts and data of the code
+# ----------------------------------------------------------------------
+
+def model_data(spec):
+    """Contents of utils/model_data.py as a dictionary."""
+    stocks, units = {}, {i: {} for i in spec.instruments}
+    for a in spec.data['agents']:
+        accounts = {}
+        for v in spec.variables_of(a['id']):
+            account = spec.account(v)
+            if account:
+                accounts[f'{account["instrument"]}.{account["side"]}'] = v['code_name']
+                if account.get('unit_value'):
+                    units[account['instrument']][a['class_name']] = \
+                        tuple(account['unit_value'].split('.'))
+        if accounts:
+            stocks[a['class_name']] = accounts
+    history = {}
+    lengths = spec.history()
+    classes = {a['id']: a['class_name'] for a in spec.data['agents']}
+    for owner, name in {**classes, **{m['id']: m['class_name'] for m in spec.data['markets']}}.items():
+        kept = {v['code_name']: lengths[v['id']] for v in spec.variables_of(owner)
+                if v['id'] in lengths}
+        if kept:
+            history[name] = kept
+    rows = {}
+    for t in spec.data['transactions']:
+        rows.setdefault(t['flow_row'], t['label'] if t['flow_row'] not in rows else None)
+    return {
+        'PHASES': [{'id': p['id'], 'kind': p['kind'],
+                    'actors': [m for a in p['actors'] for m in (spec.members(a) or [a])]}
+                   for p in spec.phases],
+        'CLASSES': classes,
+        'HISTORY': history,
+        'SECTORS': {a['class_name']: a['sector'] for a in spec.data['agents']},
+        'SECTOR_ORDER': list(dict.fromkeys(a['sector'] for a in spec.data['agents'])),
+        'INSTRUMENTS': {i['id']: {'label': i['label'], 'kind': i['kind'],
+                                  'issuers': i.get('issuers', []), 'unit_value': units[i['id']]}
+                        for i in spec.data['instruments']},
+        'STOCKS': stocks,
+        'FLOW_ROWS': rows,
+        'TRANSACTIONS': {t['id']: {
+            'label': t['label'], 'instrument': t['instrument'], 'flow_row': t['flow_row'],
+            'payer_account': t.get('payer_account', 'current'),
+            'receiver_account': t.get('receiver_account', 'current'),
+            'shortage': t.get('if_insufficient_funds', 'refuse'), 'effects': t['effects']}
+            for t in spec.data['transactions']},
+        'MARKETS': {m['id']: {
+            'space': m['space_name'], 'demand': m['demand_side'], 'supply': m['supply_side'],
+            'rule': m['matching']['rule'],
+            'partners_observed': m['matching'].get('partners_observed'),
+            'price_rule': m['price_rule'],
+            'budget_limited': m.get('rationing', {}).get('budget_limited', False),
+            'settled_at_once': spec.settled_at_once(m)} for m in spec.data['markets']},
+    }
+
+
+def model_data_source(spec):
+    parts = ['"""Data of this model, copied from docs/model_spec.json. Do not edit."""\n']
+    for name, value in model_data(spec).items():
+        parts.append(f'{name} = {pprint.pformat(value, width=96, sort_dicts=False)}\n')
+    return '\n'.join(parts)
+
+
+def _doc(text, indent):
+    """Text that is safe inside a docstring with r-prefix."""
+    lines = text.replace('"""', "'''").rstrip('\\').split('\n')
+    return f'\n{indent}'.join(lines)
+
+
+def equation_skeleton(spec, equation):
+    arguments = ', '.join(i['name'] for i in equation['inputs'])
+    lines = [f'{equation["name"]}.', '', f'    {equation["latex"]}', '']
+    for i in equation['inputs']:
+        v = spec.variables.get(i.get('variable'))
+        when = {0: '', 1: ', last period'}.get(i.get('lag', 0), f', {i.get("lag")} periods ago')
+        over = f', sum over {i["over"]}' if i.get('over') else ''
+        lines.append(f'{i["name"]}: ' + (f'{v["description"]}{when}{over} [{v["unit"]}]' if v
+                                         else 'random number, drawn by the agent'))
+    lines += ['', f'Equation: {equation["id"]}']
+    name = equation['id'].split('.')[1]
+    return (f'    @staticmethod\n    def {name}({arguments}):\n        r"""'
+            + _doc('\n'.join(lines), '        ').replace('        \n', '\n')
+            + f'\n        """\n        raise NotImplementedError({equation["id"]!r})\n')
+
+
+def action_text(spec, action):
+    if action['uses'] == 'equation' and 'ref' in action:
+        return f'{spec.equations[action["ref"]]["name"]}: {action["ref"]}'
+    if action['uses'] == 'transaction' and 'ref' in action:
+        return f'Payment "{spec.transactions[action["ref"]]["label"]}": {action["ref"]}'
+    return action.get('note') or action.get('ref', '')
+
+
+def agent_phases(spec, agent_id):
+    """[(phase, is it a market phase)] in which an agent type needs a method."""
+    found = []
+    for p in spec.phases:
+        if p['kind'] == 'agents' and agent_id in [m for a in p['actors'] for m in spec.members(a)]:
+            found.append((p, False))
+        elif p['kind'] == 'market':
+            market = spec.markets[p['actors'][0]]
+            if agent_id in market['demand_side'] + market['supply_side']:
+                found.append((p, True))
+    return found
+
+
+def skeletons(spec):
+    """{path: source} of equations, agents, markets, start file and README."""
+    files = {}
+    owners = {}
+    for e in spec.data['equations']:
+        owners.setdefault(e['owner'], []).append(e)
+    for a in spec.data['agents']:
+        owners.setdefault(a['id'], [])
+        if a.get('base'):
+            owners.setdefault(a['base'], [])
+    for owner, equations in owners.items():
+        base = spec.agents.get(owner, {}).get('base')
+        parent, module = ((equations_class(base), base) if base else ('Equations', 'base'))
+        body = '\n'.join(equation_skeleton(spec, e) for e in equations) or '    pass\n'
+        files[f'agents/equations/{owner}.py'] = (
+            f'"""Equations: {owner.replace("_", " ")}."""\nimport math  # noqa: F401\n\n'
+            f'from agents.equations.{module} import {parent}\n'
+            f'from utils.rounding import ceil, floor  # noqa: F401\n\n\n'
+            f'class {equations_class(owner)}({parent}):\n'
+            f'    """Equations of the specification, one function each."""\n\n{body}')
+    imports = [f'from agents.equations.{o} import {equations_class(o)}' for o in sorted(owners)]
+    files['agents/equations/__init__.py'] = '"""Equations of the model."""\n' + '\n'.join(imports) + '\n'
+
+    for a in spec.data['agents']:
+        lines = [f'"""{a["class_name"]}: {a.get("role", "")}"""',
+                 f'from agents.equations.{a["id"]} import {equations_class(a["id"])} as equations',
+                 'from agents.model_agent import ModelAgent', '', '',
+                 f'class {a["class_name"]}(ModelAgent):', f'    """{a.get("role") or a["class_name"]}',
+                 '', '    Variables:']
+        lines += [f'        {v["code_name"]}: {v["description"]} [{v["unit"]}]'
+                  for v in spec.variables_of(a['id'])]
+        lines += ['    """']
+        phases = agent_phases(spec, a['id'])
+        for p, is_market in phases:
+            what = [f'Event {p["order"]}.']
+            if is_market:
+                m = spec.markets[p['actors'][0]]
+                side = 'demand' if a['id'] in m['demand_side'] else 'offer'
+                what.append(f'Place the {side} in the market {m["id"]}.')
+            else:
+                what += [t for t in (action_text(spec, x) for x in p['actions']
+                                     if x.get('actor', a['id']) == a['id']) if t]
+            text = _doc('\n'.join(what), '        ')
+            lines += ['', f'    def {p["id"]}(self):', f'        """{text}', '        """',
+                      f'        raise NotImplementedError({a["id"] + "." + p["id"]!r})']
+        if any(m for _, m in phases):
+            lines += ['', '    def traded(self, market, quantity, price, partner, bought):',
+                      '        """Note the result of one trade."""',
+                      f'        raise NotImplementedError({a["id"] + ".traded"!r})']
+        files[f'agents/{a["id"]}.py'] = '\n'.join(lines) + '\n'
+    classes = {a['class_name']: a['id'] for a in spec.data['agents']}
+    files['agents/__init__.py'] = (
+        '"""Agent classes, found by the framework by their names."""\n'
+        + '\n'.join(f'from agents.{m} import {c}' for c, m in classes.items())
+        + '\nfrom agents.sequencer import PeriodSequencer\n\n__all__ = '
+        + repr([*classes, 'PeriodSequencer']) + '\n')
+    for m in spec.data['markets']:
+        files[f'spaces/{m["id"]}.py'] = (
+            f'"""{m["space_name"]}: market for {m["good"]}."""\nfrom spaces.market import Market\n\n\n'
+            f'class {m["class_name"]}(Market):\n    """Rules are in utils/model_data.py; add only '
+            f'what this market does differently."""\n\n    market_id = {m["id"]!r}\n')
+    spaces = {m['class_name']: m['id'] for m in spec.data['markets']}
+    spaces['NationalAccounts'] = 'national_accounts'
+    files['spaces/__init__.py'] = (
+        '"""Markets and accounts, found by the framework by their names."""\n'
+        + '\n'.join(f'from spaces.{m} import {c}' for c, m in spaces.items())
+        + f'\n\n__all__ = {list(spaces)!r}\n')
+    files['tests/test_equations.py'] = equation_tests(spec)
+    return files
+
+
+def equation_tests(spec):
+    """Unit tests from the hand-computed examples of the specification."""
+    lines = ['"""Values calculated by hand in the specification."""', 'import sys', 'import unittest',
+             'from pathlib import Path', '',
+             'sys.path.insert(0, str(Path(__file__).resolve().parent.parent))', '',
+             'from agents import equations  # noqa: E402', '', '',
+             'class EquationExamples(unittest.TestCase):',
+             '    def check(self, result, expected):',
+             '        self.assertLessEqual(abs(result - expected), 1e-5 * max(1, abs(expected)))']
+    for e in spec.data['equations']:
+        owner, name = e['id'].split('.')
+        if e['examples']:
+            lines += ['', f'    def test_{owner}_{name}(self):',
+                      f'        """Equation: {e["id"]}"""']
+        for example in e['examples']:
+            inputs = ', '.join(f'{k}={v!r}' for k, v in example['inputs'].items())
+            note = f'  # {" ".join(example["note"].split())}' if example.get('note') else ''
+            lines += [f'        self.check(equations.{equations_class(owner)}.{name}({inputs}),'
+                      f' {example["expected"]!r}){note}']
+    return '\n'.join([*lines, '', '', "if __name__ == '__main__':", '    unittest.main()', ''])
+
+
+def start_file(spec):
+    return f'''"""Runs all scenarios of the model: python {spec.data["metadata"]["model_id"]}.py [seed]"""
+import sys
+from pathlib import Path
+
+from ABMEcoSim import Simulation
+
+if __name__ == '__main__':
+    seed = int(sys.argv[1]) if len(sys.argv) > 1 else {spec.data["scenarios"][0]["seed"]}
+    folder = str(Path(__file__).resolve().parent) + '/'
+    Simulation(folder, clean_run=False, seed=seed).execute_simulation()
+'''
+
+
+def readme(spec):
+    meta = spec.data['metadata']
+    agents = '\n'.join(f'| {a["class_name"]} | {a["population"]["value"]} | {a.get("role", "")} |'
+                       for a in spec.data['agents'])
+    phases = '\n'.join(f'{p["order"]}. {p["id"].replace("_", " ")}' for p in spec.phases)
+    return f'''# {meta["name"]}
+
+{meta.get("description", "")}
+
+Generated by EcoSimStudio {__version__} from the specification `docs/model_spec.json`.
+
+## Agents
+
+| Type | Number | Role |
+|---|---|---|
+{agents}
+
+## Order of events in one {meta["period"]["unit"]}
+
+{phases}
+
+## Running
+
+```bash
+pip install "ABMEcoSim>=0.3.0,<0.4"
+python {meta["model_id"]}.py 1        # 1 is the seed of the random numbers
+python -m unittest discover -s tests
+```
+
+`results/sfc/` holds the balance sheet and the transaction flow matrix of every run, for the first
+and the last period.
+
+## License
+
+This model imports ABMEcoSim, which is licensed under GPL-3.0. If you distribute the model, distribute
+its source code under the GPL-3.0 too. Using it yourself creates no such duty. Results, tables and
+figures are not affected.
+'''
+
+
+# ----------------------------------------------------------------------
+# writing, and what is still unfinished
+# ----------------------------------------------------------------------
+
+def fixed_files(spec):
+    files = {p.relative_to(TEMPLATE).as_posix(): p.read_text(encoding='utf-8')
+             for p in sorted(TEMPLATE.rglob('*.py'))}
+    files[MODEL_DATA] = model_data_source(spec)
+    return files
+
+
+def units(source):
+    """{'Class.method' or 'function': node} of a Python source."""
+    found = {}
+    for node in ast.parse(source).body:
+        if isinstance(node, ast.FunctionDef):
+            found[node.name] = node
+        elif isinstance(node, ast.ClassDef):
+            found.update({f'{node.name}.{n.name}': n for n in node.body
+                          if isinstance(n, ast.FunctionDef)})
+    return found
+
+
+def is_stub(node):
+    """True while the body is the placeholder of the skeleton."""
+    last = node.body[-1]
+    return (isinstance(last, ast.Raise) and isinstance(last.exc, ast.Call)
+            and getattr(last.exc.func, 'id', '') == 'NotImplementedError')
+
+
+def unfinished(root):
+    """['agents/firm.py: Firm.production', ...] in the order of work."""
+    found = []
+    for path in code_files(root):
+        try:
+            nodes = units((Path(root) / path).read_text(encoding='utf-8'))
+        except SyntaxError:
+            found.append(f'{path}: cannot be read')
+            continue
+        found += [f'{path}: {name}' for name, node in nodes.items() if is_stub(node)]
+    order = ('agents/equations/', 'agents/', 'spaces/')
+    return sorted(found, key=lambda p: next((i for i, o in enumerate(order) if p.startswith(o)), 9))
+
+
+def code_files(root):
+    root = Path(root)
+    return sorted(p.relative_to(root).as_posix() for folder in ('agents', 'spaces', 'utils', 'tests')
+                  for p in (root / folder).rglob('*.py') if '__pycache__' not in p.parts)
+
+
+def write_skeleton(root):
+    """Fixed parts and skeletons. Existing functions with a body are never replaced.
+
+    Returns {'written': paths, 'findings': [...]}; a function of an existing file
+    whose equation got other inputs is reported, not changed.
+    """
+    root = Path(root)
+    spec = require_approved(root)
+    manifest = {f['path']: f for f in (read_json(root / MANIFEST) or {}).get('files', [])}
+    written, findings = [], []
+
+    def put(path, source, by):
+        target = root / path
+        old = target.read_text(encoding='utf-8') if target.is_file() else None
+        if old is not None and old != source:
+            known = manifest.get(path, {}).get('written')
+            if known != digest(old) and by == 'template':
+                backup(root, path, 'template')
+                findings.append(finding('ST-10', 'warning', f'{path} is a fixed part and had been '
+                                        'changed by hand; the changed file is in .studio_backups/'))
+        if old != source:
+            write_text(target, source)
+            written.append(path)
+        manifest[path] = {'path': path, 'written_by': by, 'written': digest(source),
+                          'units': manifest.get(path, {}).get('units', [])}
+
+    for path, source in fixed_files(spec).items():
+        put(path, source, 'template')
+    for path, source in {**skeletons(spec), 'README.md': readme(spec),
+                         f'{spec.data["metadata"]["model_id"]}.py': start_file(spec)}.items():
+        target = root / path
+        if not target.is_file():
+            put(path, source, 'code-generator' if path.startswith(('agents/', 'spaces/'))
+                and not path.endswith('__init__.py') else 'template')
+        elif path.endswith('__init__.py') or path == 'tests/test_equations.py':
+            put(path, source, 'template')
+        elif path.endswith('.py') and path.startswith('agents/'):
+            merged = _add_missing(target.read_text(encoding='utf-8'), source)
+            if merged != target.read_text(encoding='utf-8'):
+                backup(root, path, 'code')
+                put(path, merged, 'code-generator')
+    save_manifest(root, spec, manifest)
+    return {'written': written, 'findings': findings}
+
+
+def _add_missing(old, new):
+    """Append to a class the functions that the skeleton has and the file has not."""
+    try:
+        have = units(old)
+    except SyntaxError:
+        return old
+    lines = new.split('\n')
+    for name, node in units(new).items():
+        if name not in have and '.' in name:
+            start = min([node.lineno, *(d.lineno for d in node.decorator_list)]) - 1
+            old = old.rstrip('\n') + '\n\n' + '\n'.join(lines[start:node.end_lineno]) + '\n'
+    return old
+
+
+def equation_of(node):
+    match = re.search(r'^\s*Equation:\s*(\S+)\s*$', ast.get_docstring(node) or '', re.MULTILINE)
+    return match and match.group(1)
+
+
+def save_manifest(root, spec, files=None, only=None):
+    """Record what was written, with the specification items each function uses.
+
+    ``only``: the one file that an agent has just written. A function that did
+    not change keeps the version of the equation it was written for.
+    """
+    root = Path(root)
+    if files is None:
+        files = {f['path']: f for f in (read_json(root / MANIFEST) or {}).get('files', [])}
+    if only:
+        files.setdefault(only, {'path': only, 'written_by': 'verifier' if only.startswith('tests/')
+                                else 'code-generator', 'units': []})
+    for path in [only] if only else list(files):
+        source = root / path
+        if not source.is_file():
+            del files[path]
+            continue
+        text = source.read_text(encoding='utf-8')
+        if not only and files[path].get('written') != digest(text):
+            continue  # changed by the user since it was written
+        files[path]['written'] = digest(text)
+        if path.endswith('.py') and path.startswith('agents/'):
+            entries = []
+            before = {u['name']: u for u in files[path].get('units', [])}
+            try:
+                nodes = units(text)
+            except SyntaxError:
+                continue
+            for name, node in nodes.items():
+                if is_stub(node):
+                    continue
+                known = before.get(name)
+                if known and (known['written'] == digest(ast.dump(node)) or not only):
+                    entries.append(known)
+                    continue
+                used = [e for e in [equation_of(node)] if e in spec.equations]
+                entries.append({'name': name, 'spec_items': used, 'written': digest(ast.dump(node)),
+                                'depends_on': {e: digest(spec.equations[e]) for e in used}})
+            files[path]['units'] = entries
+    write_json(root / MANIFEST, {'schema_version': '1.0', 'spec_hash': digest(
+        {k: v for k, v in spec.data.items() if k not in ('approval', '$schema')}),
+        'files': [files[p] for p in sorted(files)]})
+
+
+def outdated_equations(root, spec):
+    """Equations changed since their functions were written."""
+    manifest = read_json(Path(root) / MANIFEST) or {'files': []}
+    return sorted({e for f in manifest['files'] for u in f['units']
+                   for e, h in u['depends_on'].items()
+                   if e not in spec.equations or digest(spec.equations[e]) != h})
+
+
+__all__ = ['Spec', 'write_configuration', 'write_skeleton', 'unfinished', 'save_manifest']

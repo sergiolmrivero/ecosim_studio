@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ecosimstudio.local/schemas/workflow-state.schema.json",
+  "title": "State of the workflow of one project (.ecosimstudio/workflow.json)",
+  "type": "object",
+  "required": ["schema_version", "project", "stages"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {"type": "string"},
+    "schema_version": {"const": "1.0"},
+    "project": {"type": "string"},
+    "consent": {"type": "object", "required": ["document_sent_to_claude", "given_at"], "additionalProperties": false,
+      "properties": {"document_sent_to_claude": {"type": "boolean"}, "given_at": {"$ref": "common.schema.json#/$defs/timestamp"}}},
+    "stages": {
+      "type": "array", "minItems": 9, "maxItems": 9,
+      "items": {
+        "type": "object", "required": ["stage", "state"], "additionalProperties": false,
+        "properties": {
+          "stage": {"$ref": "common.schema.json#/$defs/stage"},
+          "state": {"enum": ["pending", "running", "needs_user", "done", "stale", "failed", "cancelled"]},
+          "inputs_hash": {"type": "object", "additionalProperties": {"$ref": "common.schema.json#/$defs/hash"}, "description": "Hash of each input when the stage finished; a difference makes the stage stale"},
+          "stale_items": {"type": "array", "items": {"type": "string"}},
+          "job": {"type": ["string", "null"]},
+          "finished_at": {"$ref": "common.schema.json#/$defs/timestamp"}
+        }
+      }
+    },
+    "budget": {"type": "object", "additionalProperties": false, "properties": {"limit_usd": {"type": "number", "exclusiveMinimum": 0}, "estimated_spent_usd": {"type": "number", "minimum": 0}}}
+  }
+}

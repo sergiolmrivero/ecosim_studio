@@ -1,0 +1,290 @@
+"""Routes of specification projects: document, specification, stages, permissions.
+
+A stage runs in a process of its own (``ecosimstudio stage``), so a long job
+does not depend on a request, and cancelling ends it with everything it
+started. The server module itself never loads the Claude Agent SDK.
+"""
+import datetime as dt
+import json
+import os
+import re
+import signal
+import subprocess
+import sys
+import threading
+import time
+
+from . import checks, documents, guard, spec as specification, workflow
+from .project import (HERE, INVENTORY, SPEC, STATE, ProjectError, is_spec_project, read_json,
+                      write_json)
+from .projects import check_name
+
+HTTP = {'NO_CONSENT': 403, 'BUDGET': 402, 'NOT_READY': 409, 'BUSY': 409, 'CONFLICT': 409,
+        'OPEN_ITEMS': 422, 'BAD_INPUT': 422, 'TOO_LARGE': 413, 'UNKNOWN_TYPE': 415, 'NO_CLAUDE': 503,
+        'SPEC_MISSING': 404, 'NOT_FOUND': 404, 'APPROVAL_REQUIRED': 409, 'STATIC_CHECK_FAILED': 409,
+        'NOT_CALIBRATED': 409}
+RUN_RE = re.compile(r'^[a-z_]+_\d{8}_\d{6}_\d{6}$')
+BASE = '/api/projects/<project>'
+
+
+class Jobs:
+    """Processes of stages that this server has started."""
+
+    def __init__(self):
+        self.running, self.lock = {}, threading.Lock()
+        self.options = []  # more options of the worker (tests)
+
+    def start(self, root, stage, more_attempts=False):
+        problem = workflow.start_problem(root, stage)
+        if problem:
+            raise ProjectError('NOT_READY', problem)
+        run_id = f'{stage}_{dt.datetime.now().strftime("%Y%m%d_%H%M%S_%f")}'
+        command = [sys.executable, '-m', 'ecosim_studio', 'stage', str(root), stage, '--claude',
+                   '--run-id', run_id, *(f'--worker-option={o}' for o in self.options)]
+        if more_attempts:
+            command.append('--more-attempts')
+        with self.lock:
+            old = self.running.get(str(root))
+            if old and old[0].poll() is None or workflow.lock_of(root):
+                raise ProjectError('BUSY', 'Work is already going on in this project')
+            process = subprocess.Popen(command, cwd=str(HERE.parent), stdout=subprocess.DEVNULL,
+                                       start_new_session=True)
+            self.running[str(root)] = (process, run_id, stage)
+        path = root / workflow.LOG / f'{run_id}.jsonl'
+        for _ in range(100):  # until the stage has taken over
+            if path.is_file() or process.poll() is not None:
+                break
+            time.sleep(0.1)
+        return {'id': run_id, 'stage': stage}
+
+    def cancel(self, root, run_id):
+        entry = self.running.get(str(root))
+        if not entry or entry[1] != run_id or entry[0].poll() is not None:
+            raise ProjectError('CONFLICT', 'This job has already ended')
+        process = entry[0]
+        process.terminate()
+        try:
+            process.wait(timeout=8)
+        except subprocess.TimeoutExpired:
+            if os.name == 'posix':
+                os.killpg(process.pid, signal.SIGKILL)  # the group that this server created
+            else:
+                process.kill()
+            process.wait(timeout=5)
+        workflow.mark_cancelled(root, entry[2])
+
+    def stop_all(self):
+        for root, (process, run_id, _) in list(self.running.items()):
+            if process.poll() is None:
+                process.terminate()
+
+
+def _events(path, after=0):
+    """Events of a stage with a number above ``after``."""
+    if not path.is_file():
+        return []
+    found = []
+    for line in path.read_text(encoding='utf-8').splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue  # the last line is still being written
+        if event['n'] > after:
+            found.append(event)
+    return found
+
+
+def stream(path, after=0, alive=lambda: True, wait=1800):
+    """Server-Sent Events of a stage until it ends; one text for each event."""
+    end = time.time() + wait
+    last_sign = time.time()
+    while time.time() < end:
+        events = _events(path, after)
+        for event in events:
+            after = event['n']
+            yield f'id: {after}\ndata: {json.dumps(event, ensure_ascii=False)}\n\n'
+            if event['kind'] == 'end':
+                return
+        if not events and not alive():
+            yield 'data: {"kind": "end", "text": "", "state": "interrupted"}\n\n'
+            return
+        if time.time() - last_sign > 15:
+            last_sign = time.time()
+            yield ': still working\n\n'
+        time.sleep(0.3)
+
+
+def register(route):
+    def root_of(studio, project):
+        root = studio.workspace.project_path(project)
+        if not is_spec_project(root):
+            raise ProjectError('NOT_FOUND', 'This project was not made from a model document')
+        return root
+
+    def idle(root):
+        if (workflow.lock_of(root) or {}).get('mode'):
+            raise ProjectError('BUSY', 'Wait until the current work has ended, or cancel it')
+
+    @route('POST', '/api/projects/document')
+    def create(studio, q, body):
+        """A new, empty project for a model document."""
+        name = check_name(body.get('name'))
+        studio.workspace._check_free(name)
+        path = studio.workspace.projects_dir / name
+        for folder in ('docs/source', 'docs/extraction', 'models', 'scenarios', 'papers', STATE):
+            (path / folder).mkdir(parents=True)
+        return studio.workspace.project(name).info()
+
+    @route('POST', f'{BASE}/documents')
+    def upload(studio, q, body, project):
+        root = root_of(studio, project)
+        idle(root)
+        if not isinstance(body, bytes) or not body:
+            raise ProjectError('BAD_INPUT', 'The file is empty')
+        return {'files': documents.store(root, q.get('name', ''), body)}
+
+    @route('GET', f'{BASE}/inventory')
+    def inventory(studio, q, body, project):
+        root = root_of(studio, project)
+        data = read_json(root / INVENTORY)
+        return {'inventory': data, 'findings': documents.check_inventory(root) if data else [],
+                'files': list(documents.sources(root))}
+
+    @route('GET', f'{BASE}/workflow')
+    def state(studio, q, body, project):
+        root = root_of(studio, project)
+        from . import claude_worker
+        lock = workflow.lock_of(root)
+        return {**workflow.status(root), 'consent_given': workflow.consent_given(root),
+                'claude_problem': None if studio.jobs.options else claude_worker.available(),
+                'files': list(documents.sources(root)), 'lock': lock,
+                'job': lock['run'] if lock and lock['mode'] == 'studio' else None}
+
+    @route('POST', f'{BASE}/workflow/options')
+    def options(studio, q, body, project):
+        workflow.set_options(root_of(studio, project), body.get('budget'), body.get('model'))
+        return state(studio, q, body, project)
+
+    @route('POST', f'{BASE}/workflow/release')
+    def release(studio, q, body, project):
+        workflow.release(root_of(studio, project))
+        return state(studio, q, body, project)
+
+    @route('POST', f'{BASE}/approvals')
+    def allow(studio, q, body, project):
+        """Consent, or permission for an action listed in the state of the workflow."""
+        root, person = root_of(studio, project), str(body.get('name') or '')
+        action, content = body.get('action'), body.get('content')
+        if action == 'consent':
+            workflow.consent(root, person)
+        elif action == 'missing_file':
+            details = workflow.status(root)['details'].get('intake', {}).get('findings', [])
+            if content not in [f['message'] for f in details if f['code'] == 'IN-01']:
+                raise ProjectError('CONFLICT', 'This file is no longer missing')
+            workflow.allow(root, action, content, person)
+        else:
+            needed = [n for n in workflow.approvals_needed(root)
+                      if n['action'] == action and n['content'] == content]
+            if not needed:
+                raise ProjectError('CONFLICT', 'This has changed meanwhile. Look at it again')
+            workflow.allow(root, action, content, person)
+        return state(studio, q, body, project)
+
+    @route('GET', f'{BASE}/spec')
+    def read_spec(studio, q, body, project):
+        root = root_of(studio, project)
+        data = specification.load(root)
+        findings = specification.check(data)
+        broken = any(f['code'] == 'ST-01' for f in findings)
+        return {'spec': data, 'hash': specification.content_hash(data), 'findings': findings,
+                'state': None if broken else specification.effective_state(data),
+                'obstacles': [] if broken else specification.approval_obstacles(data),
+                'to_approve': [] if broken else specification.to_approve(root, data)}
+
+    @route('PUT', f'{BASE}/spec/items/<part>/<item>')
+    def change_item(studio, q, body, project, part, item):
+        """The user corrects an item; ``before`` is the item as it was shown."""
+        root = root_of(studio, project)
+        idle(root)
+        data = specification.load(root)
+        if part not in (*guard.PARTS, 'instruments', 'scenarios'):
+            raise ProjectError('BAD_INPUT', f'There is no part {part}')
+        place = next((i for i, e in enumerate(data[part]) if e['id'] == item), None)
+        if place is None or data[part][place] != body.get('before'):
+            raise ProjectError('CONFLICT', 'This item was changed meanwhile. Look at it again')
+        new = body.get('item')
+        if not isinstance(new, dict) or new.get('id') != item:
+            raise ProjectError('BAD_INPUT', 'The identifier must stay the same')
+        if part in guard.PARTS:
+            new['provenance'] = {**data[part][place]['provenance'], 'status': 'confirmed'}
+        data[part][place] = new
+        findings = [f for f in specification.check(data) if f['code'] in ('ST-01', 'ST-02')]
+        if findings:
+            raise ProjectError('BAD_INPUT', 'The item cannot be saved like this', findings)
+        write_json(root / SPEC, data)
+        return read_spec(studio, q, body, project)
+
+    @route('POST', f'{BASE}/spec/confirm')
+    def confirm(studio, q, body, project):
+        root = root_of(studio, project)
+        idle(root)
+        data = specification.load(root)
+        items = body.get('items')
+        specification.confirm(data, None if items is None else set(items), str(body.get('name') or ''))
+        write_json(root / SPEC, data)
+        return read_spec(studio, q, body, project)
+
+    @route('POST', f'{BASE}/spec/issues/<issue>/decision')
+    def decide(studio, q, body, project, issue):
+        root = root_of(studio, project)
+        idle(root)
+        data = specification.load(root)
+        specification.decide(data, issue, body.get('option'), str(body.get('name') or ''),
+                             str(body.get('text') or ''))
+        write_json(root / SPEC, data)
+        return read_spec(studio, q, body, project)
+
+    @route('POST', f'{BASE}/spec/approval')
+    def approve(studio, q, body, project):
+        root = root_of(studio, project)
+        workflow.approve(root, str(body.get('name') or ''), body.get('hash'))
+        return state(studio, q, body, project)
+
+    @route('POST', f'{BASE}/jobs')
+    def start(studio, q, body, project):
+        root, stage = root_of(studio, project), body.get('stage')
+        if stage in ('intake', 'formalize', 'check', 'generate_code', 'verify', 'run_analyse'):
+            from . import claude_worker
+            problem = None if studio.jobs.options else claude_worker.available()
+            if problem:
+                raise ProjectError('NO_CLAUDE', problem)
+            if not workflow.consent_given(root):
+                raise ProjectError('NO_CONSENT', workflow.CONSENT)
+        return studio.jobs.start(root, stage, bool(body.get('more_attempts')))
+
+    @route('GET', f'{BASE}/jobs/<job>/events')
+    def events(studio, q, body, project, job):
+        root = root_of(studio, project)
+        path = root / workflow.LOG / f'{job}.jsonl'
+        if not RUN_RE.match(job) or not path.is_file():
+            raise ProjectError('NOT_FOUND', 'There is no such job')
+        after = int(q['after']) if q.get('after', '').isdigit() else 0
+
+        def alive():
+            return (workflow.lock_of(root) or {}).get('run') == job
+        return ('stream', lambda last: stream(path, max(after, last), alive))
+
+    @route('POST', f'{BASE}/jobs/<job>/cancel')
+    def cancel(studio, q, body, project, job):
+        root = root_of(studio, project)
+        studio.jobs.cancel(root, job)
+        return state(studio, q, body, project)
+
+    @route('GET', f'{BASE}/verification')
+    def verification(studio, q, body, project):
+        report = checks.latest(root_of(studio, project))
+        if report is None:
+            raise ProjectError('NOT_FOUND', 'The model has not been verified yet')
+        return report
+
+

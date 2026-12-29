@@ -1,0 +1,2425 @@
+{
+ "schema_version": "1.0",
+ "metadata": {
+  "model_id": "small_monetary_economy",
+  "name": "A Small Monetary Economy",
+  "description": "Households, firms and a fixed stock of money, with a random labor market and a random goods market.",
+  "language": "en",
+  "references": [],
+  "period": {
+   "unit": "quarter",
+   "provenance": {
+    "status": "confirmed",
+    "confidence": "high",
+    "locations": [
+     {
+      "document": "docs/source/model.tex",
+      "format": "latex",
+      "file": "docs/source/model.tex",
+      "line_start": 51,
+      "line_end": 51
+     }
+    ]
+   }
+  },
+  "stock_flow_consistent": true,
+  "documents": [
+   {
+    "path": "docs/source/model.tex",
+    "format": "latex",
+    "sha256": "sha256:1fe71783f5449e0cffb164f32d6430081523b7de321c10efccb75cab51d27bf9",
+    "main": true
+   }
+  ],
+  "assumptions": [
+   {
+    "id": "constant_population",
+    "text": "The number of agents is constant.",
+    "provenance": {
+     "status": "confirmed",
+     "confidence": "high",
+     "locations": [
+      {
+       "document": "docs/source/model.tex",
+       "format": "latex",
+       "file": "docs/source/model.tex",
+       "line_start": 327,
+       "line_end": 327
+      }
+     ]
+    }
+   }
+  ]
+ },
+ "agents": [
+  {
+   "id": "household",
+   "class_name": "Household",
+   "prefix": "HH",
+   "symbol": "h",
+   "role": "Offers one unit of labor, consumes, owns the firms in equal shares",
+   "sector": "Households",
+   "population": {
+    "value": 100,
+    "symbol": "H",
+    "provenance": {
+     "status": "confirmed",
+     "confidence": "high",
+     "locations": [
+      {
+       "document": "docs/source/model.tex",
+       "format": "latex",
+       "file": "docs/source/model.tex",
+       "line_start": 64,
+       "line_end": 64
+      }
+     ]
+    }
+   },
+   "provenance": {
+    "status": "confirmed",
+    "confidence": "high",
+    "locations": [
+     {
+      "document": "docs/source/model.tex",
+      "format": "latex",
+      "file": "docs/source/model.tex",
+      "line_start": 64,
+      "line_end": 64
+     }
+    ]
+   }
+  },
+  {
+   "id": "firm",
+   "class_name": "Firm",
+   "prefix": "F",
+   "symbol": "f",
+   "role": "Hires workers, produces and sells the consumption good",
+   "sector": "Firms",
+   "population": {
+    "value": 10,
+    "symbol": "F",
+    "provenance": {
+     "status": "confirmed",
+     "confidence": "high",
+     "locations": [
+      {
+       "document": "docs/source/model.tex",
+       "format": "latex",
+       "file": "docs/source/model.tex",
+       "line_start": 65,
+       "line_end": 65
+      }
+     ]
+    }
+   },
+   "provenance": {
+    "status": "confirmed",
+    "confidence": "high",
+    "locations": [
+     {
+      "document": "docs/source/model.tex",
+      "format": "latex",
+      "file": "docs/source/model.tex",
+      "line_start": 65,
+      "line_end": 65
+     }
+    ]
+   }
+  },
+  {
+   "id": "issuer",
+   "class_name": "Issuer",
+   "prefix": "ISS",
+   "symbol": "m",
+   "role": "Passive; its only liability is the fixed stock of money",
+   "sector": "Issuer",
+   "population": {
+    "value": 1,
+    "symbol": "m",
+    "provenance": {
+     "status": "confirmed",
+     "confidence": "high",
+     "locations": [
+      {
+       "document": "docs/source/model.tex",
+       "format": "latex",
+       "file": "docs/source/model.tex",
+       "line_start": 66,
+       "line_end": 66
+      }
+     ]
+    }
+   },
+   "provenance": {
+    "status": "confirmed",
+    "confidence": "high",
+    "locations": [
+     {
+      "document": "docs/source/model.tex",
+      "format": "latex",
+      "file": "docs/source/model.tex",
+      "line_start": 66,
+      "line_end": 66
+     }
+    ]
+   }
+  }
+ ],
+ "variables": [
+  {
+   "id": "household.employed",
+   "kind": "variable",
+   "owner": "household",
+   "code_name": "employed",
+   "symbol": "e_{ht}",
+   "description": "1 if employed, 0 if not",
+   "unit": "workers",
+   "nature": "state",
+   "determination": "endogenous",
+   "timing": "during_period",
+   "initial": {
+    "type": "computed",
+    "placeholder": 0
+   },
+   "observed": true,
+   "determined_by": "labor_market",
+   "bounds": {
+    "min": 0,
+    "max": 1
+   },
+   "provenance": {
+    "status": "confirmed",
+    "confidence": "high",
+    "locations": [
+     {
+      "document": "docs/source/model.tex",
+      "format": "latex",
+      "file": "docs/source/model.tex",
+      "line_start": 82,
+      "line_end": 82
+     }
+    ]
+   }
+  },
+  {
+   "id": "household.income",
+   "kind": "variable",
+   "owner": "household",
+   "code_name": "income",
+   "symbol": "y_{ht}",
+   "description": "Income",
+   "unit": "money",
+   "nature": "flow",
+   "determination": "endogenous",
+   "timing": "during_period",
+   "initial": {
+    "type": "computed",
+    "placeholder": 0
+   },
+   "observed": true,
+   "bounds": {
+    "min": 0
+   },
+   "provenance": {
+    "status": "confirmed",
+    "confidence": "high",
+    "locations": [
+     {
+      "document": "docs/source/model.tex",
+      "format": "latex",
+      "file": "docs/source/model.tex",
+      "line_start": 83,
+      "line_end": 83
+     }
+    ]
+   }
+  },
+  {
+   "id": "household.expected_price",
+   "kind": "variable",
+   "owner": "household",
+   "code_name": "expected_price",
+   "symbol": "p^e_{ht}",
+   "description": "Expected price",
+   "unit": "money/good",
+   "nature": "price",
+   "determination": "endogenous",
+   "timing": "during_period",
+   "initial": {
+    "type": "constant",
+    "value": 0.625
+   },
+   "observed": true,
+   "bounds": {
+    "exclusive_min": 0
+   },
+   "provenance": {
+    "status": "confirmed",
+    "confidence": "high",
+    "locations": [
+     {
+      "document": "docs/source/model.tex",
+      "format": "latex",
+      "file": "docs/source/model.tex",
+      "line_start": 84,
+      "line_end": 84
+     }
+    ]
+   }
+  },
+  {
+   "id": "household.price_paid",
+   "kind": "variable",
+   "owner": "household",
+   "code_name": "price_paid",
+   "symbol": "p_{ht}",
+   "description": "Average price paid",
+   "unit": "money/good",
+   "nature": "price",
+   "determination": "endogenous",
+   "timing": "during_period",
+   "initial": {
+    "type": "constant",
+    "value": 0.625
+   },
+   "observed": true,
+   "determined_by": "goods_market",
+   "bounds": {
+    "exclusive_min": 0
+   },
+   "provenance": {
+    "status": "confirmed",
+    "confidence": "high",
+    "locations": [
+     {
+      "document": "docs/source/model.tex",
+      "format": "latex",
+      "file": "docs/source/model.tex",
+      "line_start": 85,
+      "line_end": 85
+     }
+    ]
+   }
+  },
+  {
+   "id": "household.planned_consumption",
+   "kind": "variable",
+   "owner": "household",
+   "code_name": "planned_consumption",
+   "symbol": "c^D_{ht}",
+   "description": "Planned consumption",
+   "unit": "goods",
+   "nature": "flow",
+   "determination": "endogenous",
+   "timing": "during_period",
+   "initial": {
+    "type": "computed",
+    "placeholder": 0
+   },
+   "observed": true,
+   "bounds": {
+    "min": 0
+   },
+   "provenance": {
+    "status": "confirmed",
+    "confidence": "high",
+    "locations": [
+     {
+      "document": "docs/source/model.tex",
+      "format": "latex",
+      "file": "docs/source/model.tex",
+      "line_start": 86,
+      "line_end": 86
+     }
+    ]
+   }
+  },
+  {
+   "id": "household.money",
+   "kind": "variable",
+   "owner": "household",
+   "code_name": "money",
+   "symbol": "M_{ht}",
+   "description": "Money held by a household",
+   "unit": "money",
+   "nature": "stock",
+   "determination": "endogenous",
+   "timing": "end_of_period",
+   "initial": {
+    "type": "constant",
+    "value": 1.125
+   },
+   "observed": true,
+   "bounds": {
+    "min": 0
+   },
+   "provenance": {
+    "status": "confirmed",
+    "confidence": "high",
+    "locations": [
+     {
+      "document": "docs/source/model.tex",
+      "format": "latex",
+      "file": "docs/source/model.tex",
+      "line_start": 87,
+      "line_end": 87
+     }
+    ]
+   }
+  },
+  {
+   "id": "firm.expected_sales",
+   "kind": "variable",
+   "owner": "firm",
+   "code_name": "expected_sales",
+   "symbol": "s^e_{ft}",
+   "description": "Expected sales",
+   "unit": "goods",
+   "nature": "flow",
+   "determination": "endogenous",
+   "timing": "during_period",
+   "initial": {
+    "type": "constant",
+    "value": 18.0
+   },
+   "observed": true,
+   "bounds": {
+    "min": 0
+   },
+   "provenance": {
+    "status": "confirmed",
+    "confidence": "high",
+    "locations": [
+     {
+      "document": "docs/source/model.tex",
+      "format": "latex",
+      "file": "docs/source/model.tex",
+      "line_start": 96,
+      "line_end": 96
+     }
+    ]
+   }
+  },
+  {
+   "id": "firm.planned_output",
+   "kind": "variable",
+   "owner": "firm",
+   "code_name": "planned_output",
+   "symbol": "y^D_{ft}",
+   "description": "Planned output",
+   "unit": "goods",
+   "nature": "flow",
+   "determination": "endogenous",
+   "timing": "during_period",
+   "initial": {
+    "type": "computed",
+    "placeholder": 18.0
+   },
+   "observed": true,
+   "bounds": {
+    "min": 0
+   },
+   "provenance": {
+    "status": "confirmed",
+    "confidence": "high",
+    "locations": [
+     {
+      "document": "docs/source/model.tex",
+      "format": "latex",
+      "file": "docs/source/model.tex",
+      "line_start": 97,
+      "line_end": 97
+     }
+    ]
+   }
+  },
+  {
+   "id": "firm.workers_wanted",
+   "kind": "variable",
+   "owner": "firm",
+   "code_name": "workers_wanted",
+   "symbol": "N^D_{ft}",
+   "description": "Workers wanted",
+   "unit": "workers",
+   "nature": "count",
+   "determination": "endogenous",
+   "timing": "during_period",
+   "initial": {
+    "type": "computed",
+    "placeholder": 9
+   },
+   "observed": true,
+   "bounds": {
+    "min": 0
+   },
+   "provenance": {
+    "status": "confirmed",
+    "confidence": "high",
+    "locations": [
+     {
+      "document": "docs/source/model.tex",
+      "format": "latex",
+      "file": "docs/source/model.tex",
+      "line_start": 98,
+      "line_end": 98
+     }
+    ]
+   }
+  },
+  {
+   "id": "firm.affordable_workers",
+   "kind": "variable",
+   "owner": "firm",
+   "code_name": "affordable_workers",
+   "symbol": "N^{max}_{ft}",
+   "description": "Workers a firm can pay with the money it holds",
+   "unit": "workers",
+   "nature": "count",
+   "determination": "endogenous",
+   "timing": "during_period",
+   "initial": {
+    "type": "computed",
+    "placeholder": 9
+   },
+   "observed": true,
+   "bounds": {
+    "min": 0
+   },
+   "provenance": {
+    "status": "confirmed",
+    "confidence": "high",
+    "locations": [
+     {
+      "document": "docs/source/model.tex",
+      "format": "latex",
+      "file": "docs/source/model.tex",
+      "line_start": 186,
+      "line_end": 186
+     }
+    ]
+   }
+  },
+  {
+   "id": "firm.workers",
+   "kind": "variable",
+   "owner": "firm",
+   "code_name": "workers",
+   "symbol": "N_{ft}",
+   "description": "Workers employed",
+   "unit": "workers",
+   "nature": "count",
+   "determination": "endogenous",
+   "timing": "during_period",
+   "initial": {
+    "type": "computed",
+    "placeholder": 9
+   },
+   "observed": true,
+   "determined_by": "labor_market",
+   "bounds": {
+    "min": 0
+   },
+   "provenance": {
+    "status": "confirmed",
+    "confidence": "high",
+    "locations": [
+     {
+      "document": "docs/source/model.tex",
+      "format": "latex",
+      "file": "docs/source/model.tex",
+      "line_start": 99,
+      "line_end": 99
+     }
+    ]
+   }
+  },
+  {
+   "id": "firm.output",
+   "kind": "variable",
+   "owner": "firm",
+   "code_name": "output",
+   "symbol": "q_{ft}",
+   "description": "Output",
+   "unit": "goods",
+   "nature": "flow",
+   "determination": "endogenous",
+   "timing": "during_period",
+   "initial": {
+    "type": "computed",
+    "placeholder": 18.0
+   },
+   "observed": true,
+   "bounds": {
+    "min": 0
+   },
+   "provenance": {
+    "status": "confirmed",
+    "confidence": "high",
+    "locations": [
+     {
+      "document": "docs/source/model.tex",
+      "format": "latex",
+      "file": "docs/source/model.tex",
+      "line_start": 100,
+      "line_end": 100
+     }
+    ]
+   }
+  },
+  {
+   "id": "firm.price",
+   "kind": "variable",
+   "owner": "firm",
+   "code_name": "price",
+   "symbol": "p_{ft}",
+   "description": "Price",
+   "unit": "money/good",
+   "nature": "price",
+   "determination": "endogenous",
+   "timing": "during_period",
+   "initial": {
+    "type": "computed",
+    "placeholder": 0.625
+   },
+   "observed": true,
+   "bounds": {
+    "exclusive_min": 0
+   },
+   "provenance": {
+    "status": "confirmed",
+    "confidence": "high",
+    "locations": [
+     {
+      "document": "docs/source/model.tex",
+      "format": "latex",
+      "file": "docs/source/model.tex",
+      "line_start": 101,
+      "line_end": 101
+     }
+    ]
+   }
+  },
+  {
+   "id": "firm.sales",
+   "kind": "variable",
+   "owner": "firm",
+   "code_name": "sales",
+   "symbol": "s_{ft}",
+   "description": "Sales",
+   "unit": "goods",
+   "nature": "flow",
+   "determination": "endogenous",
+   "timing": "during_period",
+   "initial": {
+    "type": "constant",
+    "value": 18.0
+   },
+   "observed": true,
+   "determined_by": "goods_market",
+   "bounds": {
+    "min": 0
+   },
+   "provenance": {
+    "status": "confirmed",
+    "confidence": "high",
+    "locations": [
+     {
+      "document": "docs/source/model.tex",
+      "format": "latex",
+      "file": "docs/source/model.tex",
+      "line_start": 102,
+      "line_end": 102
+     }
+    ]
+   }
+  },
+  {
+   "id": "firm.inventories",
+   "kind": "variable",
+   "owner": "firm",
+   "code_name": "inventories",
+   "symbol": "inv_{ft}",
+   "description": "Inventories",
+   "unit": "goods",
+   "nature": "stock",
+   "determination": "endogenous",
+   "timing": "end_of_period",
+   "initial": {
+    "type": "constant",
+    "value": 1.8
+   },
+   "observed": true,
+   "balance_sheet": {
+    "instrument": "inventories",
+    "side": "asset",
+    "unit_value": "firm.unit_cost"
+   },
+   "bounds": {
+    "min": 0
+   },
+   "provenance": {
+    "status": "confirmed",
+    "confidence": "high",
+    "locations": [
+     {
+      "document": "docs/source/model.tex",
+      "format": "latex",
+      "file": "docs/source/model.tex",
+      "line_start": 103,
+      "line_end": 103
+     }
+    ]
+   }
+  },
+  {
+   "id": "firm.unit_cost",
+   "kind": "variable",
+   "owner": "firm",
+   "code_name": "unit_cost",
+   "symbol": "w/\\mu",
+   "description": "Unit labor cost, the value of one good in inventories",
+   "unit": "money/good",
+   "nature": "price",
+   "determination": "endogenous",
+   "timing": "during_period",
+   "initial": {
+    "type": "computed",
+    "placeholder": 0.5
+   },
+   "observed": false,
+   "bounds": {
+    "exclusive_min": 0
+   },
+   "provenance": {
+    "status": "confirmed",
+    "confidence": "high",
+    "locations": [
+     {
+      "document": "docs/source/model.tex",
+      "format": "latex",
+      "file": "docs/source/model.tex",
+      "line_start": 294,
+      "line_end": 294
+     }
+    ]
+   }
+  },
+  {
+   "id": "firm.dividends",
+   "kind": "variable",
+   "owner": "firm",
+   "code_name": "dividends",
+   "symbol": "Div_{ft}",
+   "description": "Dividends",
+   "unit": "money",
+   "nature": "flow",
+   "determination": "endogenous",
+   "timing": "during_period",
+   "initial": {
+    "type": "constant",
+    "value": 2.25
+   },
+   "observed": true,
+   "bounds": {
+    "min": 0
+   },
+   "provenance": {
+    "status": "confirmed",
+    "confidence": "high",
+    "locations": [
+     {
+      "document": "docs/source/model.tex",
+      "format": "latex",
+      "file": "docs/source/model.tex",
+      "line_start": 104,
+      "line_end": 104
+     }
+    ]
+   }
+  },
+  {
+   "id": "firm.dividend_share",
+   "kind": "variable",
+   "owner": "firm",
+   "code_name": "dividend_share",
+   "symbol": "Div_{ft}/H",
+   "description": "Dividend paid to each household",
+   "unit": "money",
+   "nature": "flow",
+   "determination": "endogenous",
+   "timing": "during_period",
+   "initial": {
+    "type": "computed",
+    "placeholder": 0.0225
+   },
+   "observed": false,
+   "bounds": {
+    "min": 0
+   },
+   "provenance": {
+    "status": "confirmed",
+    "confidence": "high",
+    "locations": [
+     {
+      "document": "docs/source/model.tex",
+      "format": "latex",
+      "file": "docs/source/model.tex",
+      "line_start": 204,
+      "line_end": 204
+     }
+    ]
+   }
+  },
+  {
+   "id": "firm.money",
+   "kind": "variable",
+   "owner": "firm",
+   "code_name": "money",
+   "symbol": "M_{ft}",
+   "description": "Money held by a firm",
+   "unit": "money",
+   "nature": "stock",
+   "determination": "endogenous",
+   "timing": "end_of_period",
+   "initial": {
+    "type": "constant",
+    "value": 9.0
+   },
+   "observed": true,
+   "bounds": {
+    "min": 0
+   },
+   "provenance": {
+    "status": "confirmed",
+    "confidence": "high",
+    "locations": [
+     {
+      "document": "docs/source/model.tex",
+      "format": "latex",
+      "file": "docs/source/model.tex",
+      "line_start": 105,
+      "line_end": 105
+     }
+    ]
+   }
+  },
+  {
+   "id": "issuer.money_liability",
+   "kind": "variable",
+   "owner": "issuer",
+   "code_name": "money_liability",
+   "symbol": "M",
+   "description": "Stock of money issued",
+   "unit": "money",
+   "nature": "stock",
+   "determination": "exogenous",
+   "timing": "constant",
+   "initial": {
+    "type": "constant",
+    "value": 202.5
+   },
+   "observed": true,
+   "provenance": {
+    "status": "confirmed",
+    "confidence": "high",
+    "locations": [
+     {
+      "document": "docs/source/model.tex",
+      "format": "latex",
+      "file": "docs/source/model.tex",
+      "line_start": 66,
+      "line_end": 66
+     }
+    ]
+   }
+  },
+  {
+   "id": "model.households",
+   "kind": "parameter",
+   "owner": "model",
+   "code_name": "households",
+   "symbol": "H",
+   "description": "Households",
+   "unit": "1",
+   "nature": "count",
+   "determination": "exogenous",
+   "timing": "constant",
+   "initial": {
+    "type": "constant",
+    "value": 100
+   },
+   "observed": false,
+   "calibration_class": "pre_steady_state",
+   "value_reference": "Assumption",
+   "bounds": {
+    "min": 1
+   },
+   "provenance": {
+    "status": "confirmed",
+    "confidence": "high",
+    "locations": [
+     {
+      "document": "docs/source/model.tex",
+      "format": "latex",
+      "file": "docs/source/model.tex",
+      "line_start": 234,
+      "line_end": 234
+     }
+    ]
+   }
+  },
+  {
+   "id": "model.expectation_weight",
+   "kind": "parameter",
+   "owner": "model",
+   "code_name": "expectation_weight",
+   "symbol": "\\lambda",
+   "description": "Weight of last error",
+   "unit": "1",
+   "nature": "ratio",
+   "determination": "exogenous",
+   "timing": "constant",
+   "initial": {
+    "type": "constant",
+    "value": 0.25
+   },
+   "observed": false,
+   "calibration_class": "free",
+   "value_reference": "Assumption",
+   "bounds": {
+    "min": 0,
+    "max": 1
+   },
+   "provenance": {
+    "status": "confirmed",
+    "confidence": "high",
+    "locations": [
+     {
+      "document": "docs/source/model.tex",
+      "format": "latex",
+      "file": "docs/source/model.tex",
+      "line_start": 236,
+      "line_end": 236
+     }
+    ]
+   }
+  },
+  {
+   "id": "model.inventory_ratio",
+   "kind": "parameter",
+   "owner": "model",
+   "code_name": "inventory_ratio",
+   "symbol": "\\nu",
+   "description": "Inventories to expected sales",
+   "unit": "1",
+   "nature": "ratio",
+   "determination": "exogenous",
+   "timing": "constant",
+   "initial": {
+    "type": "constant",
+    "value": 0.1
+   },
+   "observed": false,
+   "calibration_class": "pre_steady_state",
+   "value_reference": "Assumption",
+   "bounds": {
+    "min": 0
+   },
+   "provenance": {
+    "status": "confirmed",
+    "confidence": "high",
+    "locations": [
+     {
+      "document": "docs/source/model.tex",
+      "format": "latex",
+      "file": "docs/source/model.tex",
+      "line_start": 237,
+      "line_end": 237
+     }
+    ]
+   }
+  },
+  {
+   "id": "model.productivity",
+   "kind": "parameter",
+   "owner": "model",
+   "code_name": "productivity",
+   "symbol": "\\mu",
+   "description": "Output per worker",
+   "unit": "goods/worker",
+   "nature": "ratio",
+   "determination": "exogenous",
+   "timing": "constant",
+   "initial": {
+    "type": "constant",
+    "value": 2.0
+   },
+   "observed": false,
+   "calibration_class": "pre_steady_state",
+   "value_reference": "Assumption",
+   "bounds": {
+    "exclusive_min": 0
+   },
+   "provenance": {
+    "status": "confirmed",
+    "confidence": "high",
+    "locations": [
+     {
+      "document": "docs/source/model.tex",
+      "format": "latex",
+      "file": "docs/source/model.tex",
+      "line_start": 238,
+      "line_end": 238
+     }
+    ]
+   }
+  },
+  {
+   "id": "model.wage",
+   "kind": "parameter",
+   "owner": "model",
+   "code_name": "wage",
+   "symbol": "w",
+   "description": "Wage",
+   "unit": "money/worker",
+   "nature": "price",
+   "determination": "exogenous",
+   "timing": "constant",
+   "initial": {
+    "type": "constant",
+    "value": 1.0
+   },
+   "observed": false,
+   "calibration_class": "pre_steady_state",
+   "value_reference": "Unit of account",
+   "bounds": {
+    "exclusive_min": 0
+   },
+   "provenance": {
+    "status": "confirmed",
+    "confidence": "high",
+    "locations": [
+     {
+      "document": "docs/source/model.tex",
+      "format": "latex",
+      "file": "docs/source/model.tex",
+      "line_start": 185,
+      "line_end": 185
+     }
+    ]
+   }
+  },
+  {
+   "id": "model.markup",
+   "kind": "parameter",
+   "owner": "model",
+   "code_name": "markup",
+   "symbol": "\\theta",
+   "description": "Markup",
+   "unit": "1",
+   "nature": "rate",
+   "determination": "exogenous",
+   "timing": "constant",
+   "initial": {
+    "type": "constant",
+    "value": 0.25
+   },
+   "observed": false,
+   "calibration_class": "pre_steady_state",
+   "value_reference": "Assumption",
+   "bounds": {
+    "min": 0
+   },
+   "provenance": {
+    "status": "confirmed",
+    "confidence": "high",
+    "locations": [
+     {
+      "document": "docs/source/model.tex",
+      "format": "latex",
+      "file": "docs/source/model.tex",
+      "line_start": 240,
+      "line_end": 240
+     }
+    ]
+   }
+  },
+  {
+   "id": "model.propensity_income",
+   "kind": "parameter",
+   "owner": "model",
+   "code_name": "propensity_income",
+   "symbol": "\\alpha_1",
+   "description": "Consumption out of income",
+   "unit": "1",
+   "nature": "ratio",
+   "determination": "exogenous",
+   "timing": "constant",
+   "initial": {
+    "type": "constant",
+    "value": 0.8
+   },
+   "observed": false,
+   "calibration_class": "pre_steady_state",
+   "value_reference": "Assumption",
+   "bounds": {
+    "min": 0,
+    "max": 1
+   },
+   "provenance": {
+    "status": "confirmed",
+    "confidence": "high",
+    "locations": [
+     {
+      "document": "docs/source/model.tex",
+      "format": "latex",
+      "file": "docs/source/model.tex",
+      "line_start": 241,
+      "line_end": 241
+     }
+    ]
+   }
+  },
+  {
+   "id": "model.propensity_money",
+   "kind": "parameter",
+   "owner": "model",
+   "code_name": "propensity_money",
+   "symbol": "\\alpha_2",
+   "description": "Consumption out of money",
+   "unit": "1",
+   "nature": "ratio",
+   "determination": "exogenous",
+   "timing": "constant",
+   "initial": {
+    "type": "constant",
+    "value": 0.2
+   },
+   "observed": false,
+   "calibration_class": "derived",
+   "value_reference": "Steady state, Section Initial situation",
+   "bounds": {
+    "min": 0,
+    "max": 1
+   },
+   "provenance": {
+    "status": "confirmed",
+    "confidence": "high",
+    "locations": [
+     {
+      "document": "docs/source/model.tex",
+      "format": "latex",
+      "file": "docs/source/model.tex",
+      "line_start": 242,
+      "line_end": 242
+     }
+    ]
+   }
+  }
+ ],
+ "equations": [
+  {
+   "id": "firm.expected_sales",
+   "name": "Expected sales",
+   "kind": "expectation",
+   "owner": "firm",
+   "latex": "s^e_{ft}=s^e_{ft-1}+\\lambda\\,(s_{ft-1}-s^e_{ft-1})",
+   "inputs": [
+    {
+     "name": "last_expected",
+     "variable": "firm.expected_sales",
+     "lag": 1
+    },
+    {
+     "name": "last_sales",
+     "variable": "firm.sales",
+     "lag": 1
+    },
+    {
+     "name": "weight",
+     "variable": "model.expectation_weight",
+     "lag": 0
+    }
+   ],
+   "output": {
+    "variable": "firm.expected_sales"
+   },
+   "cases": [
+    {
+     "expression": "last_expected + weight * (last_sales - last_expected)"
+    }
+   ],
+   "examples": [
+    {
+     "inputs": {
+      "last_expected": 18.0,
+      "last_sales": 18.0,
+      "weight": 0.25
+     },
+     "expected": 18.0,
+     "note": "No error, no correction"
+    },
+    {
+     "inputs": {
+      "last_expected": 20.0,
+      "last_sales": 16.0,
+      "weight": 0.25
+     },
+     "expected": 19.0,
+     "note": "20 - 0.25 x 4"
+    }
+   ],
+   "provenance": {
+    "status": "confirmed",
+    "confidence": "high",
+    "locations": [
+     {
+      "document": "docs/source/model.tex",
+      "format": "latex",
+      "file": "docs/source/model.tex",
+      "line_start": 118,
+      "line_end": 121,
+      "label": "eq:expected-sales"
+     }
+    ]
+   }
+  },
+  {
+   "id": "firm.planned_output",
+   "name": "Planned output",
+   "kind": "behavioral",
+   "owner": "firm",
+   "latex": "y^D_{ft}=\\max\\bigl(0,\\;s^e_{ft}(1+\\nu)-inv_{ft-1}\\bigr)",
+   "inputs": [
+    {
+     "name": "expected_sales",
+     "variable": "firm.expected_sales",
+     "lag": 0
+    },
+    {
+     "name": "inventory_ratio",
+     "variable": "model.inventory_ratio",
+     "lag": 0
+    },
+    {
+     "name": "last_inventories",
+     "variable": "firm.inventories",
+     "lag": 1
+    }
+   ],
+   "output": {
+    "variable": "firm.planned_output"
+   },
+   "cases": [
+    {
+     "expression": "max(0, expected_sales * (1 + inventory_ratio) - last_inventories)"
+    }
+   ],
+   "examples": [
+    {
+     "inputs": {
+      "expected_sales": 18.0,
+      "inventory_ratio": 0.1,
+      "last_inventories": 1.8
+     },
+     "expected": 18.0,
+     "note": "19.8 - 1.8"
+    },
+    {
+     "inputs": {
+      "expected_sales": 10.0,
+      "inventory_ratio": 0.1,
+      "last_inventories": 15.0
+     },
+     "expected": 0.0,
+     "note": "Inventories exceed the need"
+    }
+   ],
+   "provenance": {
+    "status": "confirmed",
+    "confidence": "high",
+    "locations": [
+     {
+      "document": "docs/source/model.tex",
+      "format": "latex",
+      "file": "docs/source/model.tex",
+      "line_start": 123,
+      "line_end": 126,
+      "label": "eq:planned-output"
+     }
+    ]
+   }
+  },
+  {
+   "id": "firm.workers_wanted",
+   "name": "Workers wanted",
+   "kind": "behavioral",
+   "owner": "firm",
+   "latex": "N^D_{ft}=\\bigl\\lceil y^D_{ft}/\\mu\\bigr\\rceil",
+   "inputs": [
+    {
+     "name": "planned_output",
+     "variable": "firm.planned_output",
+     "lag": 0
+    },
+    {
+     "name": "productivity",
+     "variable": "model.productivity",
+     "lag": 0
+    }
+   ],
+   "output": {
+    "variable": "firm.workers_wanted"
+   },
+   "cases": [
+    {
+     "expression": "ceil(planned_output / productivity)"
+    }
+   ],
+   "examples": [
+    {
+     "inputs": {
+      "planned_output": 18.0,
+      "productivity": 2.0
+     },
+     "expected": 9,
+     "note": "18 / 2"
+    },
+    {
+     "inputs": {
+      "planned_output": 18.5,
+      "productivity": 2.0
+     },
+     "expected": 10,
+     "note": "9.25 rounded up"
+    }
+   ],
+   "provenance": {
+    "status": "confirmed",
+    "confidence": "high",
+    "locations": [
+     {
+      "document": "docs/source/model.tex",
+      "format": "latex",
+      "file": "docs/source/model.tex",
+      "line_start": 128,
+      "line_end": 131,
+      "label": "eq:labor-demand"
+     }
+    ]
+   }
+  },
+  {
+   "id": "firm.price",
+   "name": "Price",
+   "kind": "behavioral",
+   "owner": "firm",
+   "latex": "p_{ft}=(1+\\theta)\\,\\frac{w}{\\mu}",
+   "inputs": [
+    {
+     "name": "markup",
+     "variable": "model.markup",
+     "lag": 0
+    },
+    {
+     "name": "wage",
+     "variable": "model.wage",
+     "lag": 0
+    },
+    {
+     "name": "productivity",
+     "variable": "model.productivity",
+     "lag": 0
+    }
+   ],
+   "output": {
+    "variable": "firm.price"
+   },
+   "cases": [
+    {
+     "expression": "(1 + markup) * wage / productivity"
+    }
+   ],
+   "examples": [
+    {
+     "inputs": {
+      "markup": 0.25,
+      "wage": 1.0,
+      "productivity": 2.0
+     },
+     "expected": 0.625,
+     "note": "1.25 x 0.5"
+    }
+   ],
+   "provenance": {
+    "status": "confirmed",
+    "confidence": "high",
+    "locations": [
+     {
+      "document": "docs/source/model.tex",
+      "format": "latex",
+      "file": "docs/source/model.tex",
+      "line_start": 133,
+      "line_end": 136,
+      "label": "eq:price"
+     }
+    ]
+   }
+  },
+  {
+   "id": "firm.output",
+   "name": "Output",
+   "kind": "accounting_identity",
+   "owner": "firm",
+   "latex": "q_{ft}=\\mu N_{ft}",
+   "inputs": [
+    {
+     "name": "productivity",
+     "variable": "model.productivity",
+     "lag": 0
+    },
+    {
+     "name": "workers",
+     "variable": "firm.workers",
+     "lag": 0
+    }
+   ],
+   "output": {
+    "variable": "firm.output"
+   },
+   "cases": [
+    {
+     "expression": "productivity * workers"
+    }
+   ],
+   "examples": [
+    {
+     "inputs": {
+      "productivity": 2.0,
+      "workers": 9
+     },
+     "expected": 18.0,
+     "note": "2 x 9"
+    }
+   ],
+   "provenance": {
+    "status": "confirmed",
+    "confidence": "high",
+    "locations": [
+     {
+      "document": "docs/source/model.tex",
+      "format": "latex",
+      "file": "docs/source/model.tex",
+      "line_start": 138,
+      "line_end": 141,
+      "label": "eq:output"
+     }
+    ]
+   }
+  },
+  {
+   "id": "firm.inventories",
+   "name": "Inventories",
+   "kind": "accounting_identity",
+   "owner": "firm",
+   "latex": "inv_{ft}=inv_{ft-1}+q_{ft}-s_{ft}",
+   "inputs": [
+    {
+     "name": "last_inventories",
+     "variable": "firm.inventories",
+     "lag": 1
+    },
+    {
+     "name": "output",
+     "variable": "firm.output",
+     "lag": 0
+    },
+    {
+     "name": "sales",
+     "variable": "firm.sales",
+     "lag": 0
+    }
+   ],
+   "output": {
+    "variable": "firm.inventories"
+   },
+   "cases": [
+    {
+     "expression": "last_inventories + output - sales"
+    }
+   ],
+   "examples": [
+    {
+     "inputs": {
+      "last_inventories": 1.8,
+      "output": 18.0,
+      "sales": 16.0
+     },
+     "expected": 3.8,
+     "note": "1.8 + 18 - 16"
+    }
+   ],
+   "provenance": {
+    "status": "confirmed",
+    "confidence": "high",
+    "locations": [
+     {
+      "document": "docs/source/model.tex",
+      "format": "latex",
+      "file": "docs/source/model.tex",
+      "line_start": 143,
+      "line_end": 146,
+      "label": "eq:inventories"
+     }
+    ]
+   }
+  },
+  {
+   "id": "firm.dividends",
+   "name": "Dividends",
+   "kind": "behavioral",
+   "owner": "firm",
+   "latex": "Div_{ft}=\\max\\bigl(0,\\;p_{ft}s_{ft}-wN_{ft}\\bigr)",
+   "inputs": [
+    {
+     "name": "price",
+     "variable": "firm.price",
+     "lag": 0
+    },
+    {
+     "name": "sales",
+     "variable": "firm.sales",
+     "lag": 0
+    },
+    {
+     "name": "wage",
+     "variable": "model.wage",
+     "lag": 0
+    },
+    {
+     "name": "workers",
+     "variable": "firm.workers",
+     "lag": 0
+    }
+   ],
+   "output": {
+    "variable": "firm.dividends"
+   },
+   "cases": [
+    {
+     "expression": "max(0, price * sales - wage * workers)"
+    }
+   ],
+   "examples": [
+    {
+     "inputs": {
+      "price": 0.625,
+      "sales": 18.0,
+      "wage": 1.0,
+      "workers": 9
+     },
+     "expected": 2.25,
+     "note": "11.25 - 9"
+    },
+    {
+     "inputs": {
+      "price": 0.625,
+      "sales": 8.0,
+      "wage": 1.0,
+      "workers": 9
+     },
+     "expected": 0.0,
+     "note": "A loss pays no dividend"
+    }
+   ],
+   "provenance": {
+    "status": "confirmed",
+    "confidence": "high",
+    "locations": [
+     {
+      "document": "docs/source/model.tex",
+      "format": "latex",
+      "file": "docs/source/model.tex",
+      "line_start": 148,
+      "line_end": 151,
+      "label": "eq:dividends"
+     }
+    ]
+   }
+  },
+  {
+   "id": "household.income",
+   "name": "Income",
+   "kind": "accounting_identity",
+   "owner": "household",
+   "latex": "y_{ht}=w\\,e_{ht}+\\frac{1}{H}\\sum_{f}Div_{ft-1}",
+   "inputs": [
+    {
+     "name": "wage",
+     "variable": "model.wage",
+     "lag": 0
+    },
+    {
+     "name": "employed",
+     "variable": "household.employed",
+     "lag": 0
+    },
+    {
+     "name": "last_dividends",
+     "variable": "firm.dividends",
+     "lag": 1,
+     "over": "all firms",
+     "aggregate": "sum"
+    },
+    {
+     "name": "households",
+     "variable": "model.households",
+     "lag": 0
+    }
+   ],
+   "output": {
+    "variable": "household.income"
+   },
+   "cases": [
+    {
+     "expression": "wage * employed + last_dividends / households"
+    }
+   ],
+   "examples": [
+    {
+     "inputs": {
+      "wage": 1.0,
+      "employed": 1,
+      "last_dividends": 22.5,
+      "households": 100
+     },
+     "expected": 1.225,
+     "note": "1 + 0.225"
+    },
+    {
+     "inputs": {
+      "wage": 1.0,
+      "employed": 0,
+      "last_dividends": 22.5,
+      "households": 100
+     },
+     "expected": 0.225,
+     "note": "Unemployed"
+    }
+   ],
+   "provenance": {
+    "status": "confirmed",
+    "confidence": "high",
+    "locations": [
+     {
+      "document": "docs/source/model.tex",
+      "format": "latex",
+      "file": "docs/source/model.tex",
+      "line_start": 155,
+      "line_end": 158,
+      "label": "eq:income"
+     }
+    ]
+   }
+  },
+  {
+   "id": "household.expected_price",
+   "name": "Expected price",
+   "kind": "expectation",
+   "owner": "household",
+   "latex": "p^e_{ht}=p^e_{ht-1}+\\lambda\\,(p_{ht-1}-p^e_{ht-1})",
+   "inputs": [
+    {
+     "name": "last_expected",
+     "variable": "household.expected_price",
+     "lag": 1
+    },
+    {
+     "name": "last_price",
+     "variable": "household.price_paid",
+     "lag": 1
+    },
+    {
+     "name": "weight",
+     "variable": "model.expectation_weight",
+     "lag": 0
+    }
+   ],
+   "output": {
+    "variable": "household.expected_price"
+   },
+   "cases": [
+    {
+     "expression": "last_expected + weight * (last_price - last_expected)"
+    }
+   ],
+   "examples": [
+    {
+     "inputs": {
+      "last_expected": 0.625,
+      "last_price": 0.625,
+      "weight": 0.25
+     },
+     "expected": 0.625,
+     "note": "No error"
+    },
+    {
+     "inputs": {
+      "last_expected": 0.6,
+      "last_price": 0.8,
+      "weight": 0.25
+     },
+     "expected": 0.65,
+     "note": "0.6 + 0.25 x 0.2"
+    }
+   ],
+   "provenance": {
+    "status": "confirmed",
+    "confidence": "high",
+    "locations": [
+     {
+      "document": "docs/source/model.tex",
+      "format": "latex",
+      "file": "docs/source/model.tex",
+      "line_start": 160,
+      "line_end": 163,
+      "label": "eq:expected-price"
+     }
+    ]
+   }
+  },
+  {
+   "id": "household.planned_consumption",
+   "name": "Planned consumption",
+   "kind": "behavioral",
+   "owner": "household",
+   "latex": "c^D_{ht}=\\frac{\\alpha_1y_{ht}+\\alpha_2M_{ht-1}}{p^e_{ht}}",
+   "inputs": [
+    {
+     "name": "propensity_income",
+     "variable": "model.propensity_income",
+     "lag": 0
+    },
+    {
+     "name": "income",
+     "variable": "household.income",
+     "lag": 0
+    },
+    {
+     "name": "propensity_money",
+     "variable": "model.propensity_money",
+     "lag": 0
+    },
+    {
+     "name": "last_money",
+     "variable": "household.money",
+     "lag": 1
+    },
+    {
+     "name": "expected_price",
+     "variable": "household.expected_price",
+     "lag": 0
+    }
+   ],
+   "output": {
+    "variable": "household.planned_consumption"
+   },
+   "cases": [
+    {
+     "expression": "(propensity_income * income + propensity_money * last_money) / expected_price"
+    }
+   ],
+   "examples": [
+    {
+     "inputs": {
+      "propensity_income": 0.8,
+      "income": 1.125,
+      "propensity_money": 0.2,
+      "last_money": 1.125,
+      "expected_price": 0.625
+     },
+     "expected": 1.8,
+     "note": "1.125 / 0.625"
+    }
+   ],
+   "provenance": {
+    "status": "confirmed",
+    "confidence": "high",
+    "locations": [
+     {
+      "document": "docs/source/model.tex",
+      "format": "latex",
+      "file": "docs/source/model.tex",
+      "line_start": 166,
+      "line_end": 169,
+      "label": "eq:consumption"
+     }
+    ]
+   }
+  },
+  {
+   "id": "firm.affordable_workers",
+   "name": "Hiring limit",
+   "kind": "behavioral",
+   "owner": "firm",
+   "latex": "N^{max}_{ft}=\\lfloor M_{ft-1}/w\\rfloor",
+   "inputs": [
+    {
+     "name": "last_money",
+     "variable": "firm.money",
+     "lag": 1
+    },
+    {
+     "name": "wage",
+     "variable": "model.wage",
+     "lag": 0
+    }
+   ],
+   "output": {
+    "variable": "firm.affordable_workers"
+   },
+   "cases": [
+    {
+     "expression": "floor(last_money / wage)"
+    }
+   ],
+   "examples": [
+    {
+     "inputs": {
+      "last_money": 9.0,
+      "wage": 1.0
+     },
+     "expected": 9,
+     "note": "9 / 1"
+    },
+    {
+     "inputs": {
+      "last_money": 9.7,
+      "wage": 1.0
+     },
+     "expected": 9,
+     "note": "9.7 rounded down"
+    }
+   ],
+   "provenance": {
+    "status": "confirmed",
+    "confidence": "high",
+    "locations": [
+     {
+      "document": "docs/source/model.tex",
+      "format": "latex",
+      "file": "docs/source/model.tex",
+      "line_start": 186,
+      "line_end": 186
+     }
+    ]
+   }
+  },
+  {
+   "id": "firm.unit_cost",
+   "name": "Unit labor cost",
+   "kind": "definition",
+   "owner": "firm",
+   "latex": "w/\\mu",
+   "inputs": [
+    {
+     "name": "wage",
+     "variable": "model.wage",
+     "lag": 0
+    },
+    {
+     "name": "productivity",
+     "variable": "model.productivity",
+     "lag": 0
+    }
+   ],
+   "output": {
+    "variable": "firm.unit_cost"
+   },
+   "cases": [
+    {
+     "expression": "wage / productivity"
+    }
+   ],
+   "examples": [
+    {
+     "inputs": {
+      "wage": 1.0,
+      "productivity": 2.0
+     },
+     "expected": 0.5,
+     "note": "1 / 2"
+    }
+   ],
+   "provenance": {
+    "status": "confirmed",
+    "confidence": "high",
+    "locations": [
+     {
+      "document": "docs/source/model.tex",
+      "format": "latex",
+      "file": "docs/source/model.tex",
+      "line_start": 294,
+      "line_end": 294
+     }
+    ]
+   }
+  },
+  {
+   "id": "firm.dividend_share",
+   "name": "Dividend of each household",
+   "kind": "definition",
+   "owner": "firm",
+   "latex": "Div_{ft}/H",
+   "inputs": [
+    {
+     "name": "dividends",
+     "variable": "firm.dividends",
+     "lag": 0
+    },
+    {
+     "name": "households",
+     "variable": "model.households",
+     "lag": 0
+    }
+   ],
+   "output": {
+    "variable": "firm.dividend_share"
+   },
+   "cases": [
+    {
+     "expression": "dividends / households"
+    }
+   ],
+   "examples": [
+    {
+     "inputs": {
+      "dividends": 2.25,
+      "households": 100
+     },
+     "expected": 0.0225,
+     "note": "2.25 / 100"
+    }
+   ],
+   "provenance": {
+    "status": "confirmed",
+    "confidence": "high",
+    "locations": [
+     {
+      "document": "docs/source/model.tex",
+      "format": "latex",
+      "file": "docs/source/model.tex",
+      "line_start": 204,
+      "line_end": 204
+     }
+    ]
+   }
+  }
+ ],
+ "markets": [
+  {
+   "id": "labor_market",
+   "class_name": "LaborMarket",
+   "space_name": "Labor_Market",
+   "good": "labor",
+   "demand_side": [
+    "firm"
+   ],
+   "supply_side": [
+    "household"
+   ],
+   "matching": {
+    "rule": "random"
+   },
+   "rationing": {
+    "demand_order": "random",
+    "residual_demand": "unsatisfied",
+    "budget_limited": false
+   },
+   "price_rule": "posted_by_supplier",
+   "settlement": [
+    "wage_payment"
+   ],
+   "provenance": {
+    "status": "confirmed",
+    "confidence": "high",
+    "locations": [
+     {
+      "document": "docs/source/model.tex",
+      "format": "latex",
+      "file": "docs/source/model.tex",
+      "line_start": 179,
+      "line_end": 179
+     }
+    ]
+   }
+  },
+  {
+   "id": "goods_market",
+   "class_name": "GoodsMarket",
+   "space_name": "Goods_Market",
+   "good": "consumption goods",
+   "demand_side": [
+    "household"
+   ],
+   "supply_side": [
+    "firm"
+   ],
+   "matching": {
+    "rule": "random"
+   },
+   "rationing": {
+    "demand_order": "random",
+    "residual_demand": "unsatisfied",
+    "budget_limited": true
+   },
+   "price_rule": "posted_by_supplier",
+   "settlement": [
+    "purchase"
+   ],
+   "provenance": {
+    "status": "confirmed",
+    "confidence": "high",
+    "locations": [
+     {
+      "document": "docs/source/model.tex",
+      "format": "latex",
+      "file": "docs/source/model.tex",
+      "line_start": 179,
+      "line_end": 179
+     }
+    ]
+   }
+  }
+ ],
+ "instruments": [
+  {
+   "id": "money",
+   "label": "Money",
+   "kind": "financial",
+   "holders": [
+    "household",
+    "firm"
+   ],
+   "issuers": [
+    "issuer"
+   ]
+  },
+  {
+   "id": "inventories",
+   "label": "Inventories",
+   "kind": "real",
+   "holders": [
+    "firm"
+   ],
+   "valuation": "unit labor cost"
+  }
+ ],
+ "transactions": [
+  {
+   "id": "wage_payment",
+   "label": "Wages",
+   "payer": [
+    "firm"
+   ],
+   "receiver": [
+    "household"
+   ],
+   "amount": "model.wage",
+   "instrument": "money",
+   "flow_row": "wages",
+   "payer_account": "current",
+   "receiver_account": "current",
+   "effects": [
+    {
+     "party": "payer",
+     "instrument": "money",
+     "side": "asset",
+     "sign": -1
+    },
+    {
+     "party": "receiver",
+     "instrument": "money",
+     "side": "asset",
+     "sign": 1
+    }
+   ],
+   "if_insufficient_funds": "refuse",
+   "provenance": {
+    "status": "confirmed",
+    "confidence": "high",
+    "locations": [
+     {
+      "document": "docs/source/model.tex",
+      "format": "latex",
+      "file": "docs/source/model.tex",
+      "line_start": 202,
+      "line_end": 202
+     }
+    ]
+   }
+  },
+  {
+   "id": "purchase",
+   "label": "Consumption",
+   "payer": [
+    "household"
+   ],
+   "receiver": [
+    "firm"
+   ],
+   "amount": "price * quantity",
+   "instrument": "money",
+   "flow_row": "consumption",
+   "payer_account": "current",
+   "receiver_account": "current",
+   "effects": [
+    {
+     "party": "payer",
+     "instrument": "money",
+     "side": "asset",
+     "sign": -1
+    },
+    {
+     "party": "receiver",
+     "instrument": "money",
+     "side": "asset",
+     "sign": 1
+    }
+   ],
+   "if_insufficient_funds": "pay_available",
+   "provenance": {
+    "status": "confirmed",
+    "confidence": "high",
+    "locations": [
+     {
+      "document": "docs/source/model.tex",
+      "format": "latex",
+      "file": "docs/source/model.tex",
+      "line_start": 203,
+      "line_end": 203
+     }
+    ]
+   }
+  },
+  {
+   "id": "dividend_payment",
+   "label": "Dividends",
+   "payer": [
+    "firm"
+   ],
+   "receiver": [
+    "household"
+   ],
+   "amount": "firm.dividend_share",
+   "instrument": "money",
+   "flow_row": "dividends",
+   "payer_account": "current",
+   "receiver_account": "current",
+   "effects": [
+    {
+     "party": "payer",
+     "instrument": "money",
+     "side": "asset",
+     "sign": -1
+    },
+    {
+     "party": "receiver",
+     "instrument": "money",
+     "side": "asset",
+     "sign": 1
+    }
+   ],
+   "if_insufficient_funds": "refuse",
+   "provenance": {
+    "status": "confirmed",
+    "confidence": "high",
+    "locations": [
+     {
+      "document": "docs/source/model.tex",
+      "format": "latex",
+      "file": "docs/source/model.tex",
+      "line_start": 204,
+      "line_end": 204
+     }
+    ]
+   }
+  }
+ ],
+ "phases": [
+  {
+   "order": 1,
+   "id": "firm_plans",
+   "kind": "agents",
+   "actors": [
+    "firm"
+   ],
+   "actions": [
+    {
+     "uses": "equation",
+     "ref": "firm.expected_sales"
+    },
+    {
+     "uses": "equation",
+     "ref": "firm.planned_output"
+    },
+    {
+     "uses": "equation",
+     "ref": "firm.workers_wanted"
+    },
+    {
+     "uses": "equation",
+     "ref": "firm.price"
+    },
+    {
+     "uses": "equation",
+     "ref": "firm.unit_cost"
+    },
+    {
+     "uses": "equation",
+     "ref": "firm.affordable_workers"
+    }
+   ],
+   "document_event": "1",
+   "provenance": {
+    "status": "confirmed",
+    "confidence": "high",
+    "locations": [
+     {
+      "document": "docs/source/model.tex",
+      "format": "latex",
+      "file": "docs/source/model.tex",
+      "line_start": 214,
+      "line_end": 214
+     }
+    ]
+   }
+  },
+  {
+   "order": 2,
+   "id": "labor_market_opens",
+   "kind": "market",
+   "actors": [
+    "labor_market"
+   ],
+   "actions": [
+    {
+     "uses": "market",
+     "ref": "labor_market"
+    }
+   ],
+   "document_event": "2",
+   "provenance": {
+    "status": "confirmed",
+    "confidence": "high",
+    "locations": [
+     {
+      "document": "docs/source/model.tex",
+      "format": "latex",
+      "file": "docs/source/model.tex",
+      "line_start": 215,
+      "line_end": 215
+     }
+    ]
+   }
+  },
+  {
+   "order": 3,
+   "id": "production",
+   "kind": "agents",
+   "actors": [
+    "firm"
+   ],
+   "actions": [
+    {
+     "uses": "equation",
+     "ref": "firm.output"
+    }
+   ],
+   "document_event": "3",
+   "provenance": {
+    "status": "confirmed",
+    "confidence": "high",
+    "locations": [
+     {
+      "document": "docs/source/model.tex",
+      "format": "latex",
+      "file": "docs/source/model.tex",
+      "line_start": 216,
+      "line_end": 216
+     }
+    ]
+   }
+  },
+  {
+   "order": 4,
+   "id": "wage_day",
+   "kind": "agents",
+   "actors": [
+    "firm"
+   ],
+   "actions": [
+    {
+     "uses": "transaction",
+     "ref": "wage_payment"
+    }
+   ],
+   "document_event": "4",
+   "provenance": {
+    "status": "confirmed",
+    "confidence": "high",
+    "locations": [
+     {
+      "document": "docs/source/model.tex",
+      "format": "latex",
+      "file": "docs/source/model.tex",
+      "line_start": 217,
+      "line_end": 217
+     }
+    ]
+   }
+  },
+  {
+   "order": 5,
+   "id": "household_plans",
+   "kind": "agents",
+   "actors": [
+    "household"
+   ],
+   "actions": [
+    {
+     "uses": "equation",
+     "ref": "household.income"
+    },
+    {
+     "uses": "equation",
+     "ref": "household.expected_price"
+    },
+    {
+     "uses": "equation",
+     "ref": "household.planned_consumption"
+    }
+   ],
+   "document_event": "5",
+   "provenance": {
+    "status": "confirmed",
+    "confidence": "high",
+    "locations": [
+     {
+      "document": "docs/source/model.tex",
+      "format": "latex",
+      "file": "docs/source/model.tex",
+      "line_start": 218,
+      "line_end": 218
+     }
+    ]
+   }
+  },
+  {
+   "order": 6,
+   "id": "goods_market_opens",
+   "kind": "market",
+   "actors": [
+    "goods_market"
+   ],
+   "actions": [
+    {
+     "uses": "market",
+     "ref": "goods_market"
+    },
+    {
+     "uses": "transaction",
+     "ref": "purchase"
+    }
+   ],
+   "document_event": "6",
+   "provenance": {
+    "status": "confirmed",
+    "confidence": "high",
+    "locations": [
+     {
+      "document": "docs/source/model.tex",
+      "format": "latex",
+      "file": "docs/source/model.tex",
+      "line_start": 219,
+      "line_end": 219
+     }
+    ]
+   }
+  },
+  {
+   "order": 7,
+   "id": "firm_closing",
+   "kind": "agents",
+   "actors": [
+    "firm"
+   ],
+   "actions": [
+    {
+     "uses": "equation",
+     "ref": "firm.inventories"
+    },
+    {
+     "uses": "equation",
+     "ref": "firm.dividends"
+    },
+    {
+     "uses": "equation",
+     "ref": "firm.dividend_share"
+    },
+    {
+     "uses": "transaction",
+     "ref": "dividend_payment"
+    }
+   ],
+   "document_event": "7",
+   "provenance": {
+    "status": "confirmed",
+    "confidence": "high",
+    "locations": [
+     {
+      "document": "docs/source/model.tex",
+      "format": "latex",
+      "file": "docs/source/model.tex",
+      "line_start": 220,
+      "line_end": 220
+     }
+    ]
+   }
+  }
+ ],
+ "scenarios": [
+  {
+   "id": "baseline",
+   "name": "Baseline",
+   "baseline": true,
+   "runs": 20,
+   "periods": 100,
+   "seed": 42,
+   "changes": []
+  },
+  {
+   "id": "higher_markup",
+   "name": "Higher markup",
+   "runs": 20,
+   "periods": 100,
+   "seed": 42,
+   "changes": [
+    {
+     "variable": "model.markup",
+     "value": {
+      "type": "constant",
+      "value": 0.3
+     },
+     "from_period": 20
+    }
+   ]
+  }
+ ],
+ "issues": [],
+ "approval": {
+  "state": "draft"
+ }
+}

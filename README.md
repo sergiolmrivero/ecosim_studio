@@ -23,13 +23,18 @@ A local web application for [ABMEcoSim](https://pypi.org/project/ABMEcoSim/) mod
    - distribution across agents in one period (histogram, Gini, largest share);
    - aggregated or raw CSV.
 
-It uses only the Python standard library, plus what ABMEcoSim already requires: numpy, pandas and
-pyarrow. There is no web framework and no build step.
+4. **From a model document**: supply the LaTeX file of a macroeconomic model, and let Claude agents
+   turn it into a specification that you approve, and then into a verified Python model. See
+   [below](#from-a-model-document-to-a-model).
+
+It uses only the Python standard library, plus what ABMEcoSim already requires (numpy, pandas and
+pyarrow) and `jsonschema`. There is no web framework and no build step.
 
 ## Install
 
 ```bash
-pip install ecosim-studio        # also installs ABMEcoSim, numpy, pandas and pyarrow
+pip install ecosim-studio             # also installs ABMEcoSim, numpy, pandas and pyarrow
+pip install "ecosim-studio[claude]"   # optional: with the Claude agents, about 150 MB more
 ```
 
 Requires Python 3.13 or later.
@@ -57,6 +62,51 @@ pip install -e .                 # editable mode: ecosim-studio runs this code
 # or, without installing:
 pip install -r requirements.txt
 python run_studio.py --open      # workspace in ./workspace, next to run_studio.py
+```
+
+## From a model document to a model
+
+Choose **Start from a model document**, add your `.tex` file (or a ZIP archive with included files), and
+follow the nine steps on the tab *Specification*:
+
+| Step | What happens | What you do |
+|---|---|---|
+| Read the document | A Claude agent lists every equation, table and definition with its line | Agree that the document is sent to Claude, and set a budget |
+| Write the specification | Economic agents, variables, equations, markets, payments, order of events | |
+| Check the economics | Contradictions, missing definitions, signs and timing become questions | Answer them |
+| Approve | | Compare the items with your document, confirm and approve them |
+| Generate the configuration | The program writes `model.json`, `scenarios.json` and `config.json` | |
+| Generate the code | The program writes the structure and the accounting, Claude the equations and the behavior | |
+| Calibrate | Missing values are requested with a source for each | Allow the request |
+| Verify | Equations against hand calculations, accounts in every period, same seed and same result | Allow the first run |
+| Run and analyse | All scenarios, with a report | Read it |
+
+No code is written before you approve the specification, and a later change of an equation withdraws the
+approval of that equation. The accounts of the model must close in every period of every run.
+
+- **Key and cost.** The Claude agents need the environment variable `ANTHROPIC_API_KEY` (or the
+  credentials of a cloud provider), and their use is billed to that account. Work stops when the
+  estimated cost reaches your budget; what is finished is kept.
+- **What leaves your computer.** The document and the files of this project are sent to Anthropic. Do not
+  use this function for a document that you may not share. Everything else works without Claude.
+- **With Claude Code instead of a key.** `ecosimstudio claude-setup <project>` prepares a project for work
+  in [Claude Code](https://code.claude.com/docs) with your own login. The same program checks the work.
+- **Limits of this version.** LaTeX only (PDF, Word and ODT follow); random matching in markets;
+  calibration by direct assignment of values. In such a project the forms of the tabs Model and Scenarios
+  are read-only: change the specification.
+- **Generated code runs on your computer** in a separate process with limits of time and memory. This
+  protects against mistakes, not against an attacker. For a document from an unknown source use a virtual
+  machine.
+
+The same steps on the command line, with a folder that contains the document in `docs/source/`:
+
+```bash
+ecosimstudio status path/to/project                     # state, questions, permissions needed
+ecosimstudio allow path/to/project consent --name "Your name"   # agree to send the document
+ecosimstudio stage path/to/project intake --claude      # one step
+ecosimstudio decide path/to/project <question> <option> --name "Your name"
+ecosimstudio check code path/to/project                 # also: document, spec, config, tests, accounting
+ecosimstudio run path/to/project --runs 20 --periods 100
 ```
 
 ### Projects written for EcoSimpy

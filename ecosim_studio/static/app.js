@@ -9,6 +9,7 @@
   // helpers
   // ------------------------------------------------------------------
   const $ = (sel, root = document) => root.querySelector(sel);
+  const TOKEN = ($('meta[name="studio-token"]') || { content: '' }).content;
 
   function h(tag, attrs, ...children) {
     const node = document.createElement(tag);
@@ -41,7 +42,7 @@
   }
 
   async function api(method, url, body) {
-    const options = { method, headers: {} };
+    const options = { method, headers: { 'X-Studio-Token': TOKEN } };
     if (body !== undefined) {
       options.headers['Content-Type'] = 'application/json';
       options.body = JSON.stringify(body);
@@ -113,7 +114,7 @@
       series: null, tables: {}, dist: { var: null, step: null, run: null, bins: 25 } },
   };
   const STAT_LABELS = { mean: 'mean', sum: 'sum', median: 'median', std: 'standard deviation', min: 'minimum', max: 'maximum' };
-  const STATE_LABELS = { starting: 'starting', running: 'running', done: 'completed', error: 'error', cancelled: 'cancelled' };
+  const STATE_LABELS = { starting: 'starting', running: 'running', done: 'completed', error: 'error', cancelled: 'cancelled', limit_reached: 'stopped at its limit' };
   const SCHEDULE_TYPES = ['MixedSchedule', 'PoolSchedule', 'EventSchedule', 'Schedule'];
 
   function markDirty(kind) {
@@ -165,6 +166,7 @@
     renderRun();
     await refreshExecutions();
     renderDashboard();
+    if (window.SpecTab) await window.SpecTab.opened();
     if (offer && S.migration.needed) offerMigration().catch(fail);
   }
 
@@ -1168,6 +1170,7 @@
     if (name === 'code') renderCode();
     if (name === 'run' && S.project) refreshInfo().then(() => { renderRun(); return refreshExecutions(); }).catch(fail);
     if (name === 'dashboard') renderDashboard();
+    if (name === 'spec' && window.SpecTab && S.project) window.SpecTab.load().catch(fail);
     if (name === 'model') refreshFileTab('model');
     if (name === 'scenarios') refreshFileTab('scen');
   }
@@ -1499,5 +1502,6 @@
       }).catch(fail);
   }
 
+  window.Studio = { h, api, toast, fail, S, projectUrl, promptDialog, loadProjects, switchTab, token: TOKEN };
   init();
 })();

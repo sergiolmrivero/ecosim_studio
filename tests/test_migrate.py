@@ -361,7 +361,7 @@ class NameTests(unittest.TestCase):
         self.assertEqual(project['scripts'], dict.fromkeys(
             ('ecosim-studio', 'ecosimstudio'), 'ecosim_studio.cli:main'))
         names = {re.match(r'[\w-]+', d).group() for d in project['dependencies']}
-        self.assertEqual(names, {'ABMEcoSim', 'numpy', 'pandas', 'pyarrow'})
+        self.assertEqual(names, {'ABMEcoSim', 'jsonschema', 'numpy', 'pandas', 'pyarrow'})
 
     def test_framework_of_old_and_new_executions(self):
         self.assertEqual(results.framework({'EcoSimpy': '/x'}), 'EcoSimpy')
