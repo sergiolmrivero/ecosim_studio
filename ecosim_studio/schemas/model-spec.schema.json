@@ -134,7 +134,8 @@
       "oneOf": [
         {"type": "object", "required": ["type", "value"], "additionalProperties": false, "properties": {"type": {"const": "constant"}, "value": {"$ref": "common.schema.json#/$defs/scalar"}}},
         {"type": "object", "required": ["type", "dist"], "additionalProperties": false, "properties": {"type": {"const": "distribution"}, "dist": {"$ref": "common.schema.json#/$defs/distribution"}}},
-        {"type": "object", "required": ["type"], "additionalProperties": false, "properties": {"type": {"const": "calibrated"}, "dispersion": {"type": "number", "minimum": 0, "description": "Coefficient of variation across economic agents; absent or 0 gives equal values"}, "dispersion_family": {"enum": ["lognormal", "normal"]}}},
+        {"type": "object", "required": ["type"], "additionalProperties": false, "properties": {"type": {"const": "calibrated"}, "dispersion": {"type": "number", "minimum": 0, "description": "Coefficient of variation across economic agents; absent or 0 gives equal values"}, "dispersion_family": {"enum": ["lognormal", "normal"]},
+          "override": {"type": "object", "description": "The user replaced the calibrated value; the value in force is in scenarios.json", "required": ["scenario", "value", "previous", "at"], "additionalProperties": false, "properties": {"scenario": {"$ref": "common.schema.json#/$defs/name"}, "value": {"$ref": "#/$defs/value_source"}, "previous": {"$ref": "#/$defs/value_source"}, "by": {"type": "string"}, "at": {"$ref": "common.schema.json#/$defs/timestamp"}}}}},
         {"type": "object", "required": ["type", "placeholder"], "additionalProperties": false, "properties": {"type": {"const": "computed"}, "placeholder": {"$ref": "common.schema.json#/$defs/scalar", "description": "Value until the model computes the variable in the first period"}}}
       ]
     },

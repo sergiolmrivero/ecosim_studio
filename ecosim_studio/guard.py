@@ -20,7 +20,7 @@ WRITE = {
     'document-reader': ('docs/extraction/inventory.json', SPEC),
     'model-reviewer': (SPEC,),
     'code-generator': ('agents/*.py', 'spaces/*.py', 'tests/*.py', 'analisys/*.py',
-                       'calibration/*.py'),
+                       'calibration/*.py', f'{STATE}/proposals/*.py'),
     'verifier': ('tests/*.py', 'results/verification/*', 'results/reports/*'),
     'calibrator': ('calibration/requests/*.json', 'calibration/reports/*.md'),
     None: ('docs/*', 'agents/*', 'spaces/*', 'tests/*', 'analisys/*', 'calibration/*',
@@ -104,7 +104,7 @@ def _write_refusal(root, role, tool, arguments):
     if relative == INVENTORY:
         return _json(new)[1]
     if relative.endswith('.py'):
-        return _code_refusal(root, relative, old, new)
+        return _code_refusal(root, role, relative, old, new)
     return None
 
 
@@ -171,7 +171,7 @@ def _spec_refusal(role, old_text, new_text):
     return None
 
 
-def _code_refusal(root, relative, old, new):
+def _code_refusal(root, role, relative, old, new):
     """Fixed parts, and functions that the user has written or changed."""
     fixed = {p.relative_to(generate.TEMPLATE).as_posix() for p in generate.TEMPLATE.rglob('*.py')}
     if relative in fixed or relative == generate.MODEL_DATA or relative.endswith('__init__.py') \
@@ -185,10 +185,14 @@ def _code_refusal(root, relative, old, new):
         previous = generate.units(old)
     except SyntaxError as error:
         return f'After this change Python could not read the file: line {error.lineno}: {error.msg}'
+    for name in _finished(root, role, relative):
+        if name in previous and (name not in have or not _same(new, have[name], old, previous[name])):
+            return (f'{name} in {relative} is finished and does not depend on this change of the '
+                    'specification. Leave it as it is. If it is wrong, report a finding')
     if changed:
         _mark_edited(root, relative, {n: previous[n] for n in changed})
     for name in changed:
-        if name not in have or _print(have[name]) != _print(previous[name]):
+        if name not in have or not _same(new, have[name], old, previous[name]):
             unit = {'path': relative, 'unit': name, 'code': _print(previous[name])}
             if not approved(root, 'replace_function', unit):
                 return (f'The user has changed {name} in {relative}. It is not replaced without '
@@ -196,9 +200,25 @@ def _code_refusal(root, relative, old, new):
     return None
 
 
+def _finished(root, role, relative):
+    """Functions that the present job must leave alone (GEN-06)."""
+    if role != 'code-generator':
+        return ()
+    from . import workflow
+    job = workflow.current_job(root) or {}
+    return job.get('finished', {}).get(relative, ())
+
+
 def _print(node):
     import ast
     return digest(ast.dump(node))
+
+
+def _same(text, node, other_text, other_node):
+    """Is it the same function, with the same comments? Spacing does not matter."""
+    return _print(node) == _print(other_node) and \
+        generate.remarks(generate.segment(text, node)) == \
+        generate.remarks(generate.segment(other_text, other_node))
 
 
 def _mark_edited(root, relative, nodes):
@@ -206,14 +226,38 @@ def _mark_edited(root, relative, nodes):
     path = Path(root) / generate.MANIFEST
     manifest = read_json(path)
     entry = next(f for f in manifest['files'] if f['path'] == relative)
+    before = {u['name']: u['depends_on'] for u in entry['units']}
     entry['units'] = [u for u in entry['units'] if u['name'] not in nodes] + [
-        {'name': n, 'spec_items': [e for e in [generate.equation_of(node)] if e], 'depends_on': {},
+        {'name': n, 'spec_items': sorted(before.get(n, {})), 'depends_on': before.get(n, {}),
          'written': _print(node), 'edited_by_user': True} for n, node in nodes.items()]
     write_json(path, manifest)
 
 
+def keep_edits(root, spec=None):
+    """Note the user's functions in the manifest before the program writes into their files.
+
+    With ``spec``, functions without a note of what they depend on get one: the user wrote them
+    for this specification, or has just seen the checks pass with it.
+    """
+    root = Path(root)
+    for file in (read_json(root / generate.MANIFEST) or {'files': []})['files']:
+        path = file['path']
+        if not path.startswith(('agents/', 'spaces/')) or not (root / path).is_file():
+            continue
+        text = (root / path).read_text(encoding='utf-8')
+        names = edited_functions(root, path, text)
+        known = {u['name']: u for u in file['units']}
+        nodes = generate.units(text) if names else {}
+        if any(known.get(n, {}).get('written') != _print(nodes[n])
+               or not known[n].get('edited_by_user') for n in names):
+            _mark_edited(root, path, {n: nodes[n] for n in names})
+        if spec and any(not known.get(n, {}).get('depends_on') for n in names):
+            generate.record_use(root, spec, {f'{path}: {n}' for n in names
+                                             if not known.get(n, {}).get('depends_on')})
+
+
 def edited_functions(root, relative, text=None):
-    """Functions that differ from what the program or an agent last wrote."""
+    """Functions that differ, also in a comment, from what the program or an agent last wrote."""
     root = Path(root)
     manifest = read_json(root / generate.MANIFEST) or {'files': []}
     entry = next((f for f in manifest['files'] if f['path'] == relative), None)
@@ -227,8 +271,10 @@ def edited_functions(root, relative, text=None):
         nodes = generate.units(text)
     except SyntaxError:
         return []
+    base = generate.base_texts(root, relative)
     return [n for n, node in nodes.items() if not generate.is_stub(node)
-            and known.get(n) != _print(node)]
+            and (known.get(n) != _print(node) or n in base and
+                 generate.remarks(base[n]) != generate.remarks(generate.segment(text, node)))]
 
 
 def after_write(root, role, tool, arguments):
@@ -243,7 +289,8 @@ def after_write(root, role, tool, arguments):
         findings = specification.check(data)
     elif relative == INVENTORY:
         findings = schema_findings('document-inventory', read_json(root / INVENTORY))
-    elif relative and relative.endswith('.py') and (root / SPEC).is_file():
+    elif relative and relative.endswith('.py') and (root / SPEC).is_file() and \
+            not relative.startswith(f'{STATE}/'):
         spec = Spec(specification.load(root))
         generate.save_manifest(root, spec, only=relative)
         findings = [f for f in validation.check_code(root, spec, [relative])

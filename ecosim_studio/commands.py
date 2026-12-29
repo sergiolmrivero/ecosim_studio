@@ -7,7 +7,7 @@ from pathlib import Path
 from .project import SPEC, ProjectError, read_json
 
 NAMES = ('check', 'run', 'calibrate', 'stage', 'status', 'decide', 'confirm', 'approve', 'allow',
-         'claude-setup', 'mcp', 'hook')
+         'conflicts', 'resolve', 'claude-setup', 'mcp', 'hook')
 
 
 def show(findings, technical=False):
@@ -63,6 +63,11 @@ def _parser():
     p.add_argument('--name', required=True)
     p = add('allow', 'the user allows an action listed by "status"')
     p.add_argument('action', choices=['calibration', 'first_run', 'consent'])
+    p.add_argument('--name', required=True)
+    add('conflicts', 'functions that you edited and the new specification changes too')
+    p = add('resolve', 'choose a version of such a function')
+    p.add_argument('function', help='as shown by "conflicts", e.g. "agents/firm.py: Firm.plans"')
+    p.add_argument('choice', choices=['keep', 'new'])
     p.add_argument('--name', required=True)
     p = add('claude-setup', 'prepare the project for Claude Code alone')
     p.add_argument('--yes', action='store_true', help='write without asking')
@@ -229,6 +234,31 @@ def _allow(root, args):
         workflow.allow(root, need['action'], need['content'], args.name)
         print(f'Allowed: {need["text"]}')
     return 0
+
+
+def _conflicts(root, args):
+    from . import revision, spec
+    found = revision.conflicts(root, spec.require_approved(root))
+    for c in found:
+        print(f'{c["path"]}: {c["unit"]}   (changed: {", ".join(c["items"])})')
+        for name, text in (('last written', c['base']), ('yours', c['mine']), ('new', c['new'])):
+            print(f'--- {name}\n{text or "    (none)"}')
+    print(f'{len(found)} functions to decide')
+    return 1 if found else 0
+
+
+def _resolve(root, args):
+    from . import revision, spec, workflow
+    if (workflow.lock_of(root) or {}).get('mode') == 'studio':
+        raise ProjectError('BUSY', 'Wait until the current work has ended')
+    path, _, unit = args.function.partition(': ')
+    model = spec.require_approved(root)
+    for c in revision.conflicts(root, model):
+        if (c['path'], c['unit']) == (path, unit):
+            revision.resolve(root, model, path, unit, args.choice, args.name, revision.version_of(c))
+            print('Recorded')
+            return 0
+    raise ProjectError('BAD_INPUT', f'There is no conflict for "{args.function}"')
 
 
 def _claude_setup(root, args):

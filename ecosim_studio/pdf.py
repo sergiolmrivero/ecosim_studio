@@ -95,11 +95,12 @@ def _characters(layer):
 
 
 def _numbers(text, box):
-    """[(number, right edge)] of the numbers in brackets that end a line."""
+    """[(number, right edge, top)] of the numbers in brackets that end a line."""
     found = []
     for match in NUMBER_RE.finditer(text):
         if re.match(r'[ \t]*[.,;]?[ \t]*(\r|\n|$)', text[match.end():]):
-            found.append((match.group(1).replace(':', '.'), box(match.end() - 1)[2]))
+            _, _, right, top = box(match.end() - 1)
+            found.append((match.group(1).replace(':', '.'), right, top))
     return found
 
 
@@ -146,7 +147,7 @@ def read(root, path):
             for old in folder.iterdir():  # of another version of the document
                 if re.fullmatch(r'\d+(_[\w-]+)?\.(png|txt|part)', old.name):
                     old.unlink()
-        pages, texts, numbers = [], [], []
+        pages, texts, numbers, tops = [], [], [], []
         for index in range(len(document)):
             page = document[index]
             width, height = page.get_size()
@@ -157,11 +158,14 @@ def read(root, path):
             texts.append(text.replace('\r\n', '\n').replace('\0', ''))
             write_text(folder / f'{index + 1}.txt', texts[-1])
             boxes = [layer.get_rect(i) for i in range(layer.count_rects())]
-            numbers.append(_numbers(text, layer.get_charbox))
+            found = _numbers(text, layer.get_charbox)
+            numbers.append([(n, right) for n, right, _ in found])
+            tops.append({n: round(1 - top / height, 4) for n, _, top in found})
             pages.append({'page': index + 1, 'scanned': _is_scanned(page, len(text.strip())),
                           'columns': _columns(boxes, width), 'characters': len(text.strip())})
-        for page, kept in zip(pages, _in_sequence(numbers)):
+        for page, kept, top in zip(pages, _in_sequence(numbers), tops):
             page['equation_numbers'] = kept
+            page['places'] = {n: top[n] for n in kept}  # part of the height, from above
     finally:
         document.close()
     return {'path': Path(path).relative_to(root).as_posix(), 'sha256': digest(Path(path).read_bytes()),

@@ -49,7 +49,10 @@
     }
     const response = await fetch(url, options);
     const data = await response.json().catch(() => ({ error: response.statusText }));
-    if (!response.ok) throw new Error(data.error || response.statusText);
+    if (!response.ok) {
+      const reasons = (data.findings || []).slice(0, 3).map((f) => f.message).filter((m) => !(data.error || '').includes(m));
+      throw new Error([data.error || response.statusText, ...reasons].join('\n'));
+    }
     return data;
   }
 
@@ -116,6 +119,24 @@
   const STAT_LABELS = { mean: 'mean', sum: 'sum', median: 'median', std: 'standard deviation', min: 'minimum', max: 'maximum' };
   const STATE_LABELS = { starting: 'starting', running: 'running', done: 'completed', error: 'error', cancelled: 'cancelled', limit_reached: 'stopped at its limit' };
   const SCHEDULE_TYPES = ['MixedSchedule', 'PoolSchedule', 'EventSchedule', 'Schedule'];
+
+  // a project made from a model document: its specification decides the structure
+  const fromSpec = () => !!(S.info && S.info.from_document);
+  const userName = () => (localStorage.getItem('studio.user') || '').trim();
+
+  /** Only values can be changed in the forms (marked data-value); the structure is read-only. */
+  function lockStructure(panel) {
+    if (!fromSpec()) return;
+    panel.querySelectorAll('.card input, .card select, .card button, .card textarea').forEach((node) => {
+      if (node.closest('[data-value]') || node.closest('.json-card')) return;
+      if (node.tagName === 'BUTTON') node.classList.add('hidden'); else node.disabled = true;
+    });
+    const note = h('div', { class: 'toolbar notice' },
+      h('span', { class: 'small', text: 'Numbers of agents, values, distributions, runs and periods can be changed here; they are saved in the '
+        + 'specification too. Agent types, markets and variables belong to the structure.' }),
+      h('button', { class: 'btn small', type: 'button', text: 'Open the specification', on: { click: () => switchTab('spec') } }));
+    panel.querySelector('.toolbar').after(note);
+  }
 
   function markDirty(kind) {
     S[kind].dirty = true;
@@ -283,13 +304,14 @@
 
   async function saveModel(file) {
     try {
-      const data = await api('PUT', projectUrl('/model'), { file, data: S.model.data });
+      const data = await api('PUT', projectUrl('/model'), { file, data: S.model.data, name: userName() });
       Object.assign(S.model, { file: data.file || file, data: data.data, format: 'new', dirty: false });
       await refreshInfo();
       toast(`Model saved to ${data.saved}`);
       renderModel();
       renderScenarios();
     } catch (e) { fail(e); return; }
+    if (fromSpec()) { await reloadFiles(); await window.SpecTab.load(); return; }
     await offerCodeSync(S.model.file, S.scen.file || S.info.scenarios[0], S.model.file);
   }
 
@@ -439,11 +461,11 @@
         }, { 'aria-label': 'File' })),
       h('button', { class: 'btn primary', type: 'button', text: 'Save', disabled: !st.data,
         on: { click: () => save(st.file) } }),
-      h('button', { class: 'btn', type: 'button', text: 'Save as…', disabled: !st.data, on: { click: async () => {
+      fromSpec() ? null : h('button', { class: 'btn', type: 'button', text: 'Save as…', disabled: !st.data, on: { click: async () => {
         const name = await promptDialog('Save as', 'File path (.json), relative to the project', st.file);
         if (name) save(defFilePath(kind, name));
       } } }),
-      h('button', { class: 'btn', type: 'button', text: 'New file', on: { click: async () => {
+      fromSpec() ? null : h('button', { class: 'btn', type: 'button', text: 'New file', on: { click: async () => {
         if (!confirmDiscard(kind)) return;
         const name = await promptDialog('New file', 'File path (.json), relative to the project', kind === 'model' ? 'models/new_model.json' : 'scenarios/new_scenarios.json');
         if (name) fresh(defFilePath(kind, name));
@@ -463,7 +485,7 @@
     const st = S[kind];
     const area = h('textarea', { rows: 32, spellcheck: false, value: JSON.stringify(st.data, null, 2) });
     const msg = h('span', { class: 'warn-inline' });
-    return h('div', { class: 'card' },
+    return h('div', { class: 'card json-card' },
       h('h3', {}, 'JSON', h('span', { class: 'muted small', text: 'apply to return to forms; the file is written only by Save' })),
       area,
       h('div', { class: 'toolbar', style: 'margin:10px 0 0' },
@@ -501,7 +523,7 @@
           if (!name || (name !== key && name in obj)) { e.target.classList.add('invalid'); return; }
           onChange(renameKey(obj, key, name), true);
         } } })),
-        h('td', {}, h('input', { value: showValue(value), 'aria-label': `Value of ${key}`, on: { input: (e) => {
+        h('td', { 'data-value': key.startsWith('change__') }, h('input', { value: showValue(value), 'aria-label': `Value of ${key}`, on: { input: (e) => {
           obj[key] = parseValue(e.target.value); onChange(obj, false);
         } } })),
         h('td', {}, h('button', { class: 'btn ghost small danger', type: 'button', text: 'Remove', on: { click: () => {
@@ -530,7 +552,15 @@
       h('div', { class: 'grid-2' }, textField('Simulation name (file prefix)', 'simulation_name'),
         textField('Model name', 'model_name'))));
 
-    panel.appendChild(h('div', { class: 'card' }, h('h3', {}, 'Simulation parameters', h('span', { class: 'muted small', text: 'simulation_parameters' })),
+    if (fromSpec()) {
+      const options = m.simulation_parameters || (m.simulation_parameters = {});
+      panel.appendChild(h('div', { class: 'card' }, h('h3', { text: 'Technical options' }),
+        h('label', { class: 'field', 'data-value': true, style: 'max-width:260px' }, h('span', { text: 'Runs at the same time (empty: one)' }),
+          h('input', { type: 'number', min: 1, step: 1, value: showValue(options.parallel_runs), on: { input: (e) => {
+            if (e.target.value) options.parallel_runs = parseInt(e.target.value, 10); else delete options.parallel_runs;
+            dirty();
+          } } }))));
+    } else panel.appendChild(h('div', { class: 'card' }, h('h3', {}, 'Simulation parameters', h('span', { class: 'muted small', text: 'simulation_parameters' })),
       kvTable(m.simulation_parameters || (m.simulation_parameters = {}), (obj, structural) => {
         m.simulation_parameters = obj; structural ? rerender() : dirty();
       }, { addLabel: 'Add parameter', newKey: 'parameter' })));
@@ -590,7 +620,7 @@
           m.agents = renameKey(m.agents, prefix, n); rerender();
         } } })),
         h('td', {}, h('input', { value: def.agent_type || prefix, 'aria-label': 'Agent class', on: { input: (e) => { def.agent_type = e.target.value.trim(); dirty(); } } })),
-        h('td', { style: 'width:110px' }, h('input', { type: 'number', min: 0, step: 1, value: def.no_of_agents, 'aria-label': 'Number of agents',
+        h('td', { style: 'width:110px', 'data-value': prefix !== 'SEQ' }, h('input', { type: 'number', min: 0, step: 1, value: def.no_of_agents, 'aria-label': 'Number of agents',
           on: { input: (e) => { def.no_of_agents = parseInt(e.target.value || '0', 10); dirty(); } } })),
         h('td', { class: 'col-narrow' }, h('input', { type: 'checkbox', checked: !!def.has_observer, 'aria-label': 'Has observer',
           on: { change: (e) => { def.has_observer = e.target.checked; dirty(); } } })),
@@ -611,6 +641,7 @@
         m.agents[n] = { agent_type: n, agent_spaces: Object.fromEntries(spaceNames.slice(0, 1).map((s) => [s, true])), no_of_agents: 10, has_observer: true };
         rerender();
       } } })));
+    lockStructure(panel);
   }
 
   // ------------------------------------------------------------------
@@ -627,12 +658,13 @@
 
   async function saveScenarios(file) {
     try {
-      const data = await api('PUT', projectUrl('/scenarios'), { file, data: S.scen.data });
+      const data = await api('PUT', projectUrl('/scenarios'), { file, data: S.scen.data, name: userName() });
       Object.assign(S.scen, { file: data.file || file, data: data.data, format: 'new', dirty: false });
       await refreshInfo();
       toast(`Scenarios saved to ${data.saved}`);
       renderScenarios();
     } catch (e) { fail(e); return; }
+    if (fromSpec()) { await reloadFiles(); await window.SpecTab.load(); return; }
     await offerCodeSync(S.model.file || S.info.models[0], S.scen.file, S.scen.file);
   }
 
@@ -818,18 +850,18 @@
           if (!validName(n) || (n !== name && n in vars)) { e.target.classList.add('invalid'); toast('Invalid or duplicate name', true); return; }
           holder[key] = renameKey(vars, name, n); rerender();
         } } })),
-        h('td', { style: 'width:140px' }, select([['deterministic', 'deterministic'], ['stochastic', 'stochastic']], v.var_type || 'deterministic', (t) => {
+        h('td', { style: 'width:140px', 'data-value': true }, select([['deterministic', 'deterministic'], ['stochastic', 'stochastic']], v.var_type || 'deterministic', (t) => {
           v.var_type = t;
           if (t === 'stochastic' && !v.var_dist) v.var_dist = clone(DEFAULT_DIST);
           dist.setDisabled(t !== 'stochastic'); testBtn.disabled = t !== 'stochastic';
           markDirty('scen');
         }, { 'aria-label': `Tipo de ${name}` })),
-        h('td', {}, dist),
-        h('td', { style: 'width:150px' }, h('input', { value: showValue(v.var_value), 'aria-label': `Value of ${name}`,
+        h('td', { 'data-value': true }, dist),
+        h('td', { style: 'width:150px', 'data-value': true }, h('input', { value: showValue(v.var_value), 'aria-label': `Value of ${name}`,
           title: 'deterministic: value used; stochastic: reference value', on: { input: (e) => { v.var_value = parseValue(e.target.value); markDirty('scen'); } } })),
         observedCol ? h('td', { class: 'col-narrow', style: 'text-align:center' }, h('input', { type: 'checkbox', checked: !!v.observed,
           'aria-label': `${name} observada`, on: { change: (e) => { v.observed = e.target.checked; markDirty('scen'); } } })) : null,
-        h('td', { class: 'col-narrow' }, testBtn, h('button', { class: 'btn ghost small danger', type: 'button', text: 'Remove',
+        h('td', { class: 'col-narrow' }, h('span', { 'data-value': true }, testBtn), h('button', { class: 'btn ghost small danger', type: 'button', text: 'Remove',
           on: { click: () => { delete vars[name]; rerender(); } } })));
       rows.push(row);
       body.appendChild(row);
@@ -843,7 +875,7 @@
     const nObs = Object.values(vars).filter((v) => v.observed).length;
     return h('div', {},
       h('div', { class: 'toolbar', style: 'margin-bottom:6px' },
-        n > 8 ? h('input', { class: 'var-filter', placeholder: 'Filter variables', value: filter, 'aria-label': 'Filter variables',
+        n > 8 ? h('input', { class: 'var-filter', 'data-value': true, placeholder: 'Filter variables', value: filter, 'aria-label': 'Filter variables',
           on: { input: (e) => { S.scen.filters[filterKey] = e.target.value; applyFilter(e.target.value); } } }) : null,
         h('span', { class: 'muted small', text: `${n} variables` + (observedCol ? ` · ${nObs} observed` : '') }),
         observedCol && n ? h('button', { class: 'btn ghost small', type: 'button', text: 'Observe all', on: { click: () => {
@@ -911,19 +943,19 @@
       h('div', { class: 'chips' }, Object.keys(scenarios).map((name) => h('button', {
         class: 'chip' + (name === S.scen.current ? ' active' : ''), type: 'button', text: name,
         on: { click: () => { S.scen.current = name; renderScenarios(); } } }))),
-      h('button', { class: 'btn small', type: 'button', text: 'New', on: { click: () => {
+      fromSpec() ? null : h('button', { class: 'btn small', type: 'button', text: 'New', on: { click: () => {
         const n = uniqueKey(scenarios, 'Scenario'); scenarios[n] = emptyScenario(); S.scen.current = n; rerender();
       } } }),
-      h('button', { class: 'btn small', type: 'button', text: 'Duplicate', disabled: !S.scen.current, on: { click: () => {
+      fromSpec() ? null : h('button', { class: 'btn small', type: 'button', text: 'Duplicate', disabled: !S.scen.current, on: { click: () => {
         const n = uniqueKey(scenarios, S.scen.current + '_copy'); scenarios[n] = clone(scenarios[S.scen.current]); S.scen.current = n; rerender();
       } } }),
-      h('button', { class: 'btn small', type: 'button', text: 'Rename', disabled: !S.scen.current, on: { click: async () => {
+      fromSpec() ? null : h('button', { class: 'btn small', type: 'button', text: 'Rename', disabled: !S.scen.current, on: { click: async () => {
         const n = await promptDialog('Rename scenario', 'New name', S.scen.current);
         if (!n || n === S.scen.current) return;
         if (!validName(n) || n in scenarios) { toast('Invalid or duplicate name', true); return; }
         d.scenarios = renameKey(scenarios, S.scen.current, n); S.scen.current = n; rerender();
       } } }),
-      h('button', { class: 'btn small danger', type: 'button', text: 'Remove', disabled: Object.keys(scenarios).length < 2, on: { click: () => {
+      fromSpec() ? null : h('button', { class: 'btn small danger', type: 'button', text: 'Remove', disabled: Object.keys(scenarios).length < 2, on: { click: () => {
         if (!window.confirm(`Remove scenario ${S.scen.current}?`)) return;
         delete scenarios[S.scen.current]; S.scen.current = Object.keys(scenarios)[0]; rerender();
       } } })));
@@ -940,7 +972,7 @@
       h('div', { class: 'grid-2' }, std.map(([key, label, type]) => type === 'checkbox'
         ? h('label', { class: 'group', style: 'align-self:end' }, h('input', { type: 'checkbox', checked: !!params[key],
           on: { change: (e) => { params[key] = e.target.checked; markDirty('scen'); } } }), label)
-        : h('label', { class: 'field' }, h('span', { text: label }), h('input', { type, value: showValue(params[key]),
+        : h('label', { class: 'field', 'data-value': key === 'no_of_runs' || key === 'no_of_steps' }, h('span', { text: label }), h('input', { type, value: showValue(params[key]),
           min: type === 'number' ? 0 : undefined, on: { input: (e) => {
             params[key] = type === 'number' ? Number(e.target.value) : e.target.value; markDirty('scen');
           } } })))),
@@ -962,6 +994,7 @@
     const agentTypes = [...new Map(Object.entries(m.agents).map(([p, a]) => [a.agent_type || p, { name: a.agent_type || p, type: a.agent_type || p }])).values()];
     entityBlocks(sc, 'spaces_init', spaces, 'Space', 'no variables in spaces_init').forEach((c) => panel.appendChild(c));
     entityBlocks(sc, 'agents_init', agentTypes, 'Agent', 'no variables in agents_init').forEach((c) => panel.appendChild(c));
+    lockStructure(panel);
   }
 
   function render(kind) { if (kind === 'model') renderModel(); else renderScenarios(); }
@@ -973,6 +1006,7 @@
     const panel = $('#tab-code');
     panel.replaceChildren();
     if (!S.info) return;
+    if (S.info.from_document && window.SpecTab) { window.SpecTab.renderCode(panel); return; }
     const c = S.code;
     c.model = c.model && S.info.models.includes(c.model) ? c.model : S.model.file;
     c.scenarios = c.scenarios && S.info.scenarios.includes(c.scenarios) ? c.scenarios : S.scen.file;
@@ -1167,10 +1201,11 @@
     document.querySelectorAll('.tabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === name));
     document.querySelectorAll('.tab-panel').forEach((p) => p.classList.toggle('active', p.id === `tab-${name}`));
     Charts.hideTooltip();
+    if (location.hash.slice(1) !== name) history.replaceState(null, '', `#${name}`);  // a reload opens the same tab
     if (name === 'code') renderCode();
     if (name === 'run' && S.project) refreshInfo().then(() => { renderRun(); return refreshExecutions(); }).catch(fail);
     if (name === 'dashboard') renderDashboard();
-    if (name === 'spec' && window.SpecTab && S.project) window.SpecTab.load().catch(fail);
+    if (['document', 'spec', 'verification'].includes(name) && window.SpecTab && S.project) window.SpecTab.load().catch(fail);
     if (name === 'model') refreshFileTab('model');
     if (name === 'scenarios') refreshFileTab('scen');
   }
@@ -1498,10 +1533,20 @@
       .then(() => loadProjects())
       .then(() => {
         const tab = location.hash.slice(1);
-        if (tab && tab !== 'model' && document.getElementById(`tab-${tab}`)) switchTab(tab);
+        const button = $(`.tabs button[data-tab="${CSS.escape(tab)}"]`);
+        if (button && tab !== 'model' && !button.classList.contains('hidden')) switchTab(tab);
       }).catch(fail);
   }
 
-  window.Studio = { h, api, toast, fail, S, projectUrl, promptDialog, loadProjects, switchTab, token: TOKEN };
+  /** After another tab changed populations or values. */
+  async function reloadFiles() {
+    if (!S.info || S.model.dirty || S.scen.dirty) return;
+    await refreshInfo();
+    await loadModel(pickFile(S.info.models, S.model.file));
+    await loadScenarios(pickFile(S.info.scenarios, S.scen.file));
+  }
+
+  window.Studio = { h, api, toast, fail, S, projectUrl, promptDialog, loadProjects, switchTab, reloadFiles, select,
+    codeView, diffView, token: TOKEN };
   init();
 })();

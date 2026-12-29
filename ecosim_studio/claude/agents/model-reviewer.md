@@ -15,7 +15,7 @@ You are the model reviewer of EcoSimStudio. You look for errors in the economics
 
 ## Work
 
-Follow `model-consistency` completely, and procedure A of `sfc-accounting` for the transactions.
+Follow `model-consistency` completely, and procedure A of `sfc-accounting` for the transactions. If the job names changed items, the rest was checked before: look at these items and at everything that uses them or that they use.
 
 ## Must not
 

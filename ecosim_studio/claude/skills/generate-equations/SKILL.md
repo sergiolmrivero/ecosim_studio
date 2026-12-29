@@ -9,7 +9,7 @@ description: Writes the bodies of the Python functions of approved equations of 
 
 - `docs/model_spec.json`, approved: `equations`, `variables`
 - The list of functions in the job
-- `agents/equations/<type>.py`: the program has written each function with its arguments and docstring
+- `agents/equations/<type>.py`: the program has written each function with its arguments and docstring. If the user has edited a function, its new version belongs into `.ecosimstudio/proposals/agents/equations/<type>.py`; the job says so
 
 Do not open the source document. If the specification is unclear, that is a finding, not a reason to look elsewhere.
 
@@ -62,4 +62,4 @@ UN-01, UN-03, UN-04 pass; ST-05 and ST-06 have no finding. If an example fails, 
 
 - expression, LaTeX and example disagree;
 - a boundary case, such as division by zero, is not covered by the specification;
-- the hook says that the user has changed a function.
+- the hook says that the user has changed a function that your job does not list as a proposal.

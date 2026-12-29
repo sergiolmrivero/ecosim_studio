@@ -244,7 +244,25 @@ class Repair(Case):
         root = self.at_code()
         workflow.set_options(root, budget=0.01)
         self.assertEqual(self.stage(root, 'generate_code'), 'needs_user')
-        self.assertIn('budget', self.details(root, 'generate_code')['message'])
+        details = self.details(root, 'generate_code')
+        self.assertIn('budget', details['message'])
+        self.assertRegex(details['message'], r'\d+ functions are written and kept; \d+ are still')
+        done = len(self.jobs(root)[0]['items'])
+        workflow.set_options(root, budget=5)       # AGT-07: goes on where it stopped
+        self.assertEqual(self.stage(root, 'generate_code'), 'done')
+        self.assertGreater(done, 0)
+        self.assertFalse(set(self.jobs(root)[0]['items']) & set(self.jobs(root)[1]['items']))
+
+    def test_estimate_during_the_work(self):
+        """AGT-07, AGT-10: tokens times price of the chosen model, each answer once."""
+        root = self.at_code()
+        workflow.set_options(root, model='claude-sonnet-5-6')
+        self.assertEqual(self.stage(root, 'generate_code'), 'done')
+        costs = [e['cost_usd'] for e in self.events if e['kind'] == 'cost']
+        self.assertEqual(set(costs), {round((1000 * 2 + 200 * 10 + 10000 * 0.1) / 1e6, 4)})
+        self.assertEqual(len(costs), len(self.jobs(root)))
+        log = ''.join(p.read_text() for p in (root / workflow.LOG).glob('*_generate_code.jsonl'))
+        self.assertIn('Model claude-sonnet-5-6', log)
 
 
 class Cancel(Case):

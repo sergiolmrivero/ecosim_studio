@@ -1,7 +1,11 @@
 {
   "default": "claude-opus-5-6",
+  "prices": {"unit": "USD for one million tokens", "checked": "2026-12-10",
+             "source": "https://platform.claude.com/docs/en/about-claude/pricing"},
   "choices": [
-    {"id": "claude-opus-5-6", "label": "Opus", "note": "Best quality; higher cost"},
-    {"id": "claude-sonnet-5-6", "label": "Sonnet", "note": "Lower cost; may need more corrections"}
+    {"id": "claude-opus-5-6", "label": "Opus", "note": "Best quality; higher cost",
+     "price": {"input": 4, "output": 20, "cache_read": 0.2, "cache_write": 5}},
+    {"id": "claude-sonnet-5-6", "label": "Sonnet", "note": "Lower cost; may need more corrections",
+     "price": {"input": 2, "output": 10, "cache_read": 0.1, "cache_write": 2.5}}
   ]
 }

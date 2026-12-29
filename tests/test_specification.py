@@ -264,11 +264,14 @@ class Generation(Case):
     def test_changed_equation_is_outdated(self):
         root = small.with_code(self.root)
         data = spec.load(root)
-        next(e for e in data['equations'] if e['id'] == 'firm.price')['name'] = 'Pricing'
+        next(e for e in data['equations'] if e['id'] == 'firm.price')['latex'] = 'p=1'
         write_json(root / SPEC, data)
         spec.approve(root, 'Test', spec.content_hash(data))
+        self.assertEqual([(u['name'], u['items']) for _, u, _ in
+                          generate.changed_units(root, spec.Spec(data))],
+                         [('FirmEquations.price', ['firm.price'])])
         generate.write_skeleton(root)
-        self.assertEqual(generate.outdated_equations(root, spec.Spec(data)), ['firm.price'])
+        self.assertEqual(generate.unfinished(root), ['agents/equations/firm.py: FirmEquations.price'])
 
 
 class StaticChecks(Case):

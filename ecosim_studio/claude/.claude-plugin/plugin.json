@@ -1,6 +1,6 @@
 {
   "name": "ecosimstudio",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Skills and agents of EcoSimStudio: from a macroeconomic model document to a verified ABMEcoSim model",
   "license": "GPL-3.0-only"
 }

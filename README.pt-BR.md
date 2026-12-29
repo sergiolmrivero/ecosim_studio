@@ -65,7 +65,7 @@ python run_studio.py --open      # workspace em ./workspace, ao lado do run_stud
 ## De um documento a um modelo
 
 Escolha **Start from a model document**, adicione o arquivo `.tex`, um PDF ou um ZIP com os arquivos incluídos
-e siga os nove passos na aba *Specification*:
+e siga os nove passos, mostrados nas abas *Document*, *Specification* e *Verification*:
 
 | Passo | O que acontece | O que você faz |
 |---|---|---|
@@ -90,13 +90,22 @@ aprovação dessa equação. As contas do modelo têm de fechar em cada período
 - **Com o Claude Code em vez de uma chave.** `ecosimstudio claude-setup <projeto>` prepara um projeto para
   o trabalho no [Claude Code](https://code.claude.com/docs) com o seu próprio login. O mesmo programa
   verifica o trabalho.
+- **Corrigir.** A aba *Document* mostra cada item ao lado da página ou das linhas de onde veio. Corrija uma
+  equação ali ou na aba *Specification*: o texto LaTeX, o cálculo e os exemplos feitos à mão são
+  verificados enquanto você escreve.
+- **Mudar de ideia.** Depois de uma mudança, só as funções que dependem dela são escritas de novo. Uma
+  função que você mesmo editou nunca é substituída sem a sua decisão: a aba *Code* mostra a versão escrita
+  antes, a sua e a nova. Ela também mostra cada equação ao lado da sua função e dos testes.
+- **Valores.** Números de agentes, valores, distribuições, execuções e períodos podem ser mudados nas abas
+  Model e Scenarios; são gravados também na especificação. A estrutura é mudada na especificação.
+- **Interrupções.** Depois de um cancelamento, de uma falha de conexão ou do fim do orçamento, *Continue*
+  segue com o que falta. O painel no pé da página mostra o andamento e o custo estimado em todas as abas.
 - **PDF.** O agente Claude lê as equações em imagens das páginas, também das digitalizadas. O programa
   verifica que nenhuma página e nenhuma equação numerada foi esquecida, mas não se cada sinal foi lido
-  corretamente: compare os itens com a página, que abre com um clique. LaTeX é mais seguro. Se você
+  corretamente: compare os itens com a página ao lado. LaTeX é mais seguro. Se você
   fornecer os dois, vale o LaTeX, e você é consultado sobre cada diferença.
 - **Limites desta versão.** LaTeX e PDF (Word e ODT virão depois); encontro aleatório nos mercados;
-  calibração por atribuição direta de valores. Nesses projetos, os formulários das abas Model e Scenarios
-  são só de leitura: mude a especificação.
+  calibração por atribuição direta de valores.
 - **O código gerado é executado no seu computador**, em um processo separado, com limites de tempo e de
   memória. Isso protege contra erros, não contra um atacante. Para um documento de origem desconhecida,
   use uma máquina virtual.
@@ -108,6 +117,8 @@ ecosimstudio status caminho/do/projeto                     # estado, perguntas, 
 ecosimstudio allow caminho/do/projeto consent --name "Seu nome"   # concordar com o envio do documento
 ecosimstudio stage caminho/do/projeto intake --claude      # um passo
 ecosimstudio decide caminho/do/projeto <pergunta> <opção> --name "Seu nome"
+ecosimstudio conflicts caminho/do/projeto                  # funções mudadas por você e pela especificação
+ecosimstudio resolve caminho/do/projeto "agents/firm.py: Firm.plans" keep --name "Seu nome"   # ou: new
 ecosimstudio check code caminho/do/projeto                 # também: document, spec, config, tests, accounting
 ecosimstudio run caminho/do/projeto --runs 20 --periods 100
 ```
@@ -192,9 +203,10 @@ ecosim_studio/
 │   ├── migrate.py         conversão de projetos escritos para o EcoSimpy
 │   ├── documents.py, pdf.py  documentos do modelo: arquivos, equações, imagens das páginas
 │   ├── workflow.py        os nove passos de um documento a um modelo
+│   ├── revision.py, corrections.py, values.py  mudanças: funções editadas, equações, valores
 │   ├── runner.py          executa uma simulação num subprocesso
 │   ├── results.py         execuções (início, estado, cancelamento) e dados do dashboard
-│   └── static/            index.html, app.css, app.js, charts.js (SVG, sem dependências)
+│   └── static/            páginas em JavaScript puro; vendor/katex desenha as equações (licença MIT)
 ├── tests/                 python -m unittest discover -s tests -v
 └── workspace/             criado na primeira execução
     ├── projects/<nome>/   projetos copiados ou criados aqui

@@ -134,6 +134,28 @@ def options(sdk, root, job, log):
                'Stop': [match(hooks=[ending], timeout=60)]})
 
 
+class Cost:
+    """Estimate while a job runs. The SDK reports the sum only at the end."""
+    PARTS = {'input': 'input_tokens', 'output': 'output_tokens',
+             'cache_read': 'cache_read_input_tokens', 'cache_write': 'cache_creation_input_tokens'}
+
+    def __init__(self, model):
+        models = json.loads((PLUGIN / 'models.json').read_text(encoding='utf-8'))
+        self.price = next((m['price'] for m in models['choices'] if m['id'] == model), None)
+        self.answers = {}
+
+    def add(self, message):
+        """The new estimate in USD, or None if nothing is known."""
+        usage = getattr(message, 'usage', None)
+        if not self.price or not usage:
+            return None
+        # one answer comes in several messages with the same id; each has the count so far
+        name = getattr(message, 'message_id', None) or len(self.answers)
+        cost = sum(self.price[k] * (usage.get(field) or 0) for k, field in self.PARTS.items()) / 1e6
+        self.answers[name] = max(cost, self.answers.get(name, 0))
+        return round(sum(self.answers.values()), 4)
+
+
 def _reason(message):
     if message.subtype == 'error_max_budget_usd':
         return 'budget', ('The budget is used up. Everything finished is kept; raise the budget to '
@@ -150,14 +172,15 @@ def _reason(message):
 async def work(sdk, root, job, log):
     log.write('job', f'Model {job["model"]}', inputs=job['inputs'], attempt=job['attempt'],
               items=job['items'])
-    client = sdk.ClaudeSDKClient(options=options(sdk, root, job, log))
+    client, cost, known = sdk.ClaudeSDKClient(options=options(sdk, root, job, log)), \
+        Cost(job['model']), 0
     result = None
     loop, cancelled = asyncio.get_running_loop(), asyncio.Event()
     with contextlib.suppress(NotImplementedError):  # Windows has no signal handlers here
         loop.add_signal_handler(signal.SIGTERM, cancelled.set)
 
     async def talk():
-        nonlocal result
+        nonlocal result, known
         await client.query(job['prompt'])
         async for message in client.receive_response():
             kind = type(message).__name__
@@ -167,6 +190,10 @@ async def work(sdk, root, job, log):
                         log.write('text', block.text.strip()[:2000])
                     elif type(block).__name__ == 'ToolUseBlock':
                         log.write('tool', _shown(block.name, block.input))
+                estimate = cost.add(message)
+                if estimate and estimate != known:
+                    known = estimate
+                    log.write('cost', cost_usd=estimate)
             elif kind == 'ResultMessage':
                 result = message
     await client.connect()

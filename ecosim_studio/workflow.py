@@ -19,7 +19,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-from . import calibration, checks, documents, generate, pdf, spec as specification, validation
+from . import (calibration, checks, documents, generate, guard, pdf, revision, spec as specification,
+               validation)
 from .project import (HERE, INVENTORY, SPEC, STAGES, STATE, ProjectError, approved, blocking, digest,
                       finding, now, read_json, record_approval, schema_findings, write_json)
 from .spec import Spec, effective_state, require_approved
@@ -28,6 +29,7 @@ from .tools import Toolbox
 WORKFLOW, PROGRESS = f'{STATE}/workflow.json', f'{STATE}/progress.json'
 LOCK, LOG = f'{STATE}/lock.json', f'{STATE}/log'
 JOBS, HANDOFF = f'{STATE}/jobs', f'{STATE}/handoff'
+CHECKED = f'{STATE}/base/checked.json'
 ATTEMPTS, ROUNDS = 3, 9
 DEFAULT_BUDGET = 5.0
 MODELS = json.loads((HERE / 'claude' / 'models.json').read_text(encoding='utf-8'))
@@ -93,20 +95,21 @@ def inputs(root, stage):
         return documents.sources(root)
     if stage == 'formalize':
         inventory = read_json(root / INVENTORY) or {}
-        items = [{k: v for k, v in i.items() if k != 'used_in'} for i in inventory.get('items', [])]
-        differences = [{k: v for k, v in d.items() if k != 'issue'}
-                       for d in inventory.get('differences', [])]
-        return {'inventory': digest([items, differences] if differences else items)}
+        return {'inventory': _inventory_digest(inventory, ('used_in', 'user_check'))}
     data = read_json(root / SPEC)
     if data is None:
         return {}
     if stage == 'check':
         return {'specification': digest(_spec_without_settling(data))}
     whole = {'specification': specification.content_hash(data)}
-    if stage in ('approve', 'generate_config', 'calibrate'):
+    if stage == 'approve':
         return whole
     try:
         spec = Spec(data)
+        if stage == 'generate_config':
+            return {'configuration': digest([generate.model_json(spec), generate.scenarios_json(spec)])}
+        if stage == 'calibrate':
+            return {'values': digest(_values(spec))}
         code = digest([generate.fixed_files(spec), generate.skeletons(spec),
                        [e['cases'] for e in spec.data['equations']]])
     except (KeyError, TypeError):
@@ -116,6 +119,52 @@ def inputs(root, stage):
     return {**whole, 'configuration': _file_digest(root, *generate.CONFIG_FILES),
             'code': _file_digest(root, *(p for p in generate.code_files(root)
                                          if not p.startswith('tests/')))}
+
+
+def _inventory_digest(inventory, without):
+    items = [{k: v for k, v in i.items() if k not in without} for i in inventory.get('items', [])]
+    differences = [{k: v for k, v in d.items() if k != 'issue'}
+                   for d in inventory.get('differences', [])]
+    return digest([items, differences] if differences else items)
+
+
+def _values(spec):
+    """What a calibration depends on: values, numbers of agents, balance sheets, steady state."""
+    return [[[v['id'], v['initial'], v.get('bounds'), v.get('balance_sheet'), v['nature'],
+              v['kind']] for v in spec.data['variables']],
+            [[a['id'], a['population']['value']] for a in spec.data['agents']],
+            [[i['id'], i['kind']] for i in spec.data['instruments']],
+            [[s['id'], [[c['variable'], c['value'], c.get('from_period')]
+                        for c in s.get('changes', [])]] for s in spec.data['scenarios']],
+            [[e['id'], e['inputs'], e['cases']] for e in spec.data['equations']
+             if e['kind'] == 'steady_state']]
+
+
+def _current(root, stage, entry):
+    """Does a finished stage still belong to its inputs?"""
+    known = entry.get('inputs_hash')
+    if known == inputs(root, stage):
+        return True
+    if stage == 'formalize':  # version 0.3 included the check of the user
+        old = _inventory_digest(read_json(Path(root) / INVENTORY) or {}, ('used_in',))
+        return known == {'inventory': old}
+    # version 0.3 kept the hash of the whole specification for these two stages
+    return stage in ('generate_config', 'calibrate') and list(known or {}) == ['specification'] \
+        and known == inputs(root, 'approve')
+
+
+def still_valid(root, stages):
+    """These finished stages are not affected by a change that the program has worked in itself."""
+    state = load(root)
+    for entry in state['stages']:
+        if entry['stage'] in stages and entry['state'] == 'done':
+            entry['inputs_hash'] = inputs(root, entry['stage'])
+    write_json(Path(root) / WORKFLOW, state)
+
+
+def finished(root):
+    """Stages that are done and up to date now."""
+    return [s['stage'] for s in status(root)['stages'] if s['state'] == 'done']
 
 
 def _alive(pid):
@@ -167,7 +216,7 @@ def status(root):
             entry['state'] = 'failed'
             progress['stages'][stage] = {'message': 'The work was interrupted. What was finished is '
                                          'kept; start the stage again to continue', 'findings': []}
-        elif before == 'done' and (entry.get('inputs_hash') != inputs(root, stage)):
+        elif before == 'done' and not _current(root, stage, entry):
             entry['state'] = 'stale'
         if stage == 'approve' and (root / SPEC).is_file():
             data = read_json(root / SPEC)
@@ -178,7 +227,18 @@ def status(root):
     return {**state, 'next': following, 'lock': lock,
             'details': progress['stages'], 'labels': LABELS, 'consent_text': CONSENT,
             'models': MODELS, 'model': progress.get('model') or MODELS['default'],
-            'approvals_needed': approvals_needed(root)}
+            'approvals_needed': approvals_needed(root), 'conflicts': _conflicts(root)}
+
+
+def _conflicts(root):
+    """Functions with a version of the user and a new one: [{'path', 'unit'}]."""
+    data = read_json(root / SPEC)
+    try:
+        if not data or not (root / generate.MANIFEST).is_file() or effective_state(data) != 'approved':
+            return []
+        return [{'path': c['path'], 'unit': c['unit']} for c in revision.to_decide(root, Spec(data))]
+    except (KeyError, TypeError, SyntaxError):
+        return []
 
 
 def approvals_needed(root):
@@ -189,7 +249,8 @@ def approvals_needed(root):
         data = read_json(path)
         if not approved(root, 'calibration', data):
             found.append({'action': 'calibration', 'request': path.relative_to(root).as_posix(),
-                          'text': f'Calibration request {path.name}', 'content': data})
+                          'text': f'Calibration request {path.name}', 'content': data,
+                          'notes': _notes(root, data)})
     data = read_json(root / SPEC)
     try:
         if data and effective_state(data) == 'approved' and generate.code_files(root) and \
@@ -201,6 +262,14 @@ def approvals_needed(root):
     except SyntaxError:
         pass
     return found
+
+
+def _notes(root, request):
+    """What the user should know before allowing a calibration request."""
+    try:
+        return [f['message'] for f in calibration.check_request(root, request) if f['code'] == 'CA-10']
+    except ProjectError:
+        return []
 
 
 def allow(root, action, content, person):
@@ -321,23 +390,43 @@ class Worker:
                    str(context.root), '--job', job['job'], *self.extra]
         self.process = subprocess.Popen(command, cwd=str(HERE.parent), stdout=subprocess.PIPE,
                                         text=True, encoding='utf-8')
-        result = {}
-        for line in self.process.stdout:
-            try:
-                event = json.loads(line)
-            except ValueError:
-                continue
-            if event.get('kind') == 'result':
-                result = event
-            context.tell(event.get('text', ''), kind=event.get('kind', 'progress'), job=job['job'],
-                         cost_usd=event.get('cost_usd'))
-        self.process.wait()
-        self.process = None
-        context.spend(result.get('cost_usd') or 0)
+        result, cost, last = {}, 0, None
+        try:
+            for line in self.process.stdout:
+                try:
+                    event = json.loads(line)
+                except ValueError:
+                    continue
+                if event.get('kind') == 'result':
+                    result = event
+                cost = event.get('cost_usd') or cost  # estimates, and at the end the sum of the SDK
+                context.tell(event.get('text', ''), kind=event.get('kind', 'progress'),
+                             job=job['job'], cost_usd=event.get('cost_usd'), group=job['group'])
+                if event.get('kind') == 'file' and job['items'] and job['stage'] == 'generate_code':
+                    done = self._written(context.root, job)
+                    if done != last:
+                        last = done
+                        context.tell('', kind='count', done=done, of=len(job['items']), group=job['group'])
+            self.process.wait()
+            self.process = None
+        finally:
+            context.spend(cost)  # also if the job was cancelled or the process died
+            context.tell('', kind='spent',
+                         spent_usd=load(context.root)['budget']['estimated_spent_usd'])
         problem = result.get('error') or (None if result else
                                           'The Claude agent ended without an answer')
         if problem:
             raise JobFailed(problem, result.get('reason', 'failed'))
+
+    @staticmethod
+    def _written(root, job):
+        """How many functions of a job exist now, for the progress panel."""
+        left = set(generate.unfinished(root))
+        try:
+            left |= set(revision.unwritten(root, require_approved(root)))
+        except (ProjectError, SyntaxError):
+            pass
+        return sum(i not in left for i in job['items'])
 
     def stop(self):
         if self.process and self.process.poll() is None:
@@ -477,7 +566,7 @@ class Context:
         while (self.root / JOBS / f'{(name := moment.strftime("%Y%m%d_%H%M%S_") + stage)}.json').exists():
             moment += dt.timedelta(seconds=1)
         progress = _progress(self.root)
-        job = {'job': name, 'stage': stage, 'role': role, 'attempt': self.attempt(), 'items': items,
+        job = {'job': name, 'stage': stage, 'role': role, 'group': key, 'attempt': self.attempt(), 'items': items,
                'findings': findings, 'inputs': {k: v for k, v in inputs(self.root, stage).items()},
                'before': _snapshot(self.root), 'budget_usd': round(self.budget_left(), 4),
                'model': progress.get('model') or MODELS['default']}
@@ -494,6 +583,9 @@ class Context:
         parts.append(f'At the end write {HANDOFF}/{name}.json with: result ("done", "needs_user" or '
                      '"failed"), summary, completed_items, remaining_items, findings, issues_raised, '
                      'next ({"to": ...}). The program adds the hashes and the other fields.')
+        if stage == 'generate_code' and not findings:  # the others are not affected (GEN-06)
+            job['finished'] = {p: [n for n in names if f'{p}: {n}' not in items]
+                               for p, names in generate.written_units(self.root).items()}
         job['prompt'] = '\n\n'.join(parts)
         write_json(self.root / JOBS / f'{name}.json', job)
         progress['pending'] = {'stage': self.stage, 'key': key, 'job': name}
@@ -596,6 +688,8 @@ def run_stage(root, stage, agent=None, run_id=None, echo=lambda event: None, mor
             getattr(error, 'reason', '') == 'budget'
         state, message = 'needs_user' if needs else 'failed', str(error)
         findings = getattr(error, 'findings', [])
+        if stage == 'generate_code':
+            message += _how_far(root)
     except (KeyboardInterrupt, SystemExit):
         agent.stop()
         state, message = 'cancelled', 'Cancelled. What was finished is kept'
@@ -615,6 +709,13 @@ def run_stage(root, stage, agent=None, run_id=None, echo=lambda event: None, mor
             (root / LOCK).unlink(missing_ok=True)
         context.tell(message or LABELS[stage], kind='end', state=state)
     return state
+
+
+def _how_far(root):
+    """What the user keeps when the generation of code stops."""
+    left = len(generate.unfinished(root))
+    done = sum(len(names) for names in generate.written_units(root).values())
+    return f'. {done} functions are written and kept; {left} are still to be written' if left else ''
 
 
 def mark_cancelled(root, stage):
@@ -734,12 +835,17 @@ def _check(context):
         progress = _progress(root)
         progress['applied'] += decided
         write_json(root / PROGRESS, progress)
-    findings = blocking(specification.check(specification.load(root)))
-    handover = context.job('review', 'model-reviewer', 'Check the specification for errors in the '
-                           'economics, and write a question for each', findings=findings)
+    data = specification.load(root)
+    findings, changed = blocking(specification.check(data)), changed_since_check(root, data)
+    task = 'Check the specification for errors in the economics, and write a question for each'
+    if changed:
+        task = ('The specification was checked before. Check only the items of this job, which are new or '
+                'changed, and what depends on them. Write a question for each error')
+    handover = context.job('review', 'model-reviewer', task, changed, findings)
     if handover['result'] == 'failed':
         raise JobFailed(handover['summary'])
     data = specification.load(root)
+    write_json(root / CHECKED, data)
     problems = blocking(specification.check(data))
     still_open = [i for i in data['issues'] if i['blocking'] and i['status'] == 'open']
     if still_open or problems:
@@ -747,6 +853,17 @@ def _check(context):
                     + ' must be answered' if still_open else
                     'The automatic checks found errors', problems)
     return 'No open question', [f for f in specification.check(data) if f['severity'] != 'blocking']
+
+
+def changed_since_check(root, data):
+    """Items to look at again; [] if the specification was never checked as a whole."""
+    old = read_json(Path(root) / CHECKED)
+    if not old:
+        return []
+    before = Spec(_spec_without_settling(old) | {'issues': []}).items()
+    items = Spec(_spec_without_settling(data) | {'issues': []}).items()
+    return ([k for k, v in items.items() if before.get(k) != v]
+            + [f'{k} (removed)' for k in before if k not in items])
 
 
 def _approve(context):
@@ -768,6 +885,11 @@ def approve(root, person, seen_hash):
 
 
 def _generate_config(context):
+    from . import values
+    changed = values.drift(context.root)
+    if changed:
+        raise Pause('Model files were changed outside EcoSimStudio. Choose for each entry which version '
+                    'is right', [finding('ST-03', 'blocking', c['text']) for c in changed])
     written, missing = generate.write_configuration(context.root)
     findings = [f for f in validation.check_configuration(context.root)
                 if not set(f['items']) & set(missing)]
@@ -790,21 +912,24 @@ def _generate_code(context):
     root = context.root
     spec = require_approved(root)
     result = generate.write_skeleton(root)
-    warnings = result['findings']
+    warnings, own = result['findings'], []
     box = Toolbox(root)
+    revision.prepare(root, spec)
     for name, prefix, task in GROUPS:
         def items():
-            found = [u for u in generate.unfinished(root) if u.startswith(prefix)]
-            if name == 'equations':
-                found += [f'{e} (changed in the specification)'
-                          for e in generate.outdated_equations(root, spec)]
-            else:
-                found = [u for u in found if not u.startswith('agents/equations/')]
-            return found
+            return unwritten() + of_group(generate.to_adapt(root, spec))
+
+        def of_group(units):
+            return [u for u in units if (path := u.removeprefix(f'{revision.PROPOSALS}/'))
+                    .startswith(prefix)
+                    and (name == 'equations' or not path.startswith('agents/equations/'))]
+
+        def unwritten():
+            return of_group(generate.unfinished(root) + revision.unwritten(root, spec))
 
         def check():
             findings = [finding('ST-05', 'blocking', f'Not written yet: {u}', [_item(u)])
-                        for u in items()]
+                        for u in unwritten()]
             findings += [f for f in validation.check_code(root, spec)
                          if 'not written yet' not in f['message']
                          and (name == 'markets' or f.get('technical', '').startswith(prefix)
@@ -815,15 +940,50 @@ def _generate_code(context):
                                               if name == 'equations' else None)['findings']
                 except ProjectError as error:
                     findings += error.findings or [finding('UN-07', 'blocking', str(error))]
+            findings, about_own = _own_versions(findings, revision.kept_equations(root, spec))
+            own[:] = [{**f, 'severity': 'warning', 'message': f'Your own version is kept. {f["message"]}'}
+                      for f in about_own]
             return findings
         context.tell(f'{name.capitalize()}: {len(items())} to write', group=name)
         pending = _progress(root)['pending']
         findings = [] if pending and pending['key'] == name else check()
-        if pending and pending['key'] == name or blocking(findings):
+        if pending and pending['key'] == name or blocking(findings) or items():
             real = [f for f in blocking(findings) if not f['message'].startswith('Not written yet')]
-            context.repair(name, 'code-generator', task, check, items, real)
+            adapt = of_group(generate.to_adapt(root, spec))
+            reasons = _reasons(root, spec, prefix)
+            context.repair(name, 'code-generator', task + reasons, check, items, real)
+            # what the agent looked at and left as it is fits the changed items
+            generate.record_use(root, spec, set(adapt) & set(of_group(generate.to_adapt(root, spec))))
+            revision.settle(root, spec)
+        waiting = [c for c in revision.to_decide(root, spec) if of_group([c['path']])]
+        if waiting:
+            raise Pause('You have changed ' + ('a function' if len(waiting) == 1 else
+                        f'{len(waiting)} functions') + ' that the new specification changes too. '
+                        'Compare the versions and choose', [finding(
+                            'GEN-05', 'blocking', f'{c["unit"]} in {c["path"]}: '
+                            + ('the specification no longer has this part' if c['removed'] else
+                               'your version, or the new one?'), c['items']) for c in waiting])
         generate.save_manifest(root, spec)
-    return 'The code is complete and its tests pass', warnings
+    guard.keep_edits(root, spec)
+    return 'The code is complete and its tests pass', warnings + own
+
+
+def _own_versions(findings, equations):
+    """(other findings, blocking findings that concern only functions of the user)."""
+    about = [f for f in blocking(findings) if f['items'] and set(f['items']) <= equations]
+    return [f for f in findings if f not in about], about
+
+
+def _reasons(root, spec, prefix):
+    """For functions that exist: which items have changed."""
+    lines = [f'- {u["name"]}: {", ".join(u["items"])}' for path, u, removed in
+             generate.changed_units(root, spec) if path.startswith(prefix) and not removed]
+    if not lines:
+        return ''
+    return ('. Some functions exist already, but items that they use have changed. Adapt only what '
+            'follows from the change; leave a function as it is if nothing follows. A path in '
+            f'{revision.PROPOSALS}/ is a new version of a function that the user has edited: write it '
+            'there, never into the model. Changed items:\n' + '\n'.join(lines))
 
 
 def _item(unit):
@@ -873,7 +1033,7 @@ def _calibrate(context):
 def _verify(context):
     root = context.root
     box = Toolbox(root)
-    holder = {}
+    holder, spec = {}, require_approved(root)
 
     def check():
         path, report = checks.verify(box, context.tell)
@@ -881,8 +1041,16 @@ def _verify(context):
         return [f for g in report['groups'] for f in g.get('findings', [])]
     pending = _progress(root)['pending']
     key = pending['key'] if pending else None
+
+    def stop_for_own(findings):
+        """Claude never corrects a function of the user."""
+        _, about = _own_versions(findings, revision.kept_equations(root, spec, all_own=True))
+        if about:
+            raise Pause('A function that you wrote or changed does not agree with its equation. Correct '
+                        'the function, or change the equation in the specification', about)
     if key != 'read':
         findings = [] if key == 'repair' else check()
+        stop_for_own(findings)
         if key == 'repair' or blocking(findings):
             context.repair('repair', 'code-generator', 'Correct the model code', check,
                            findings=blocking(findings))

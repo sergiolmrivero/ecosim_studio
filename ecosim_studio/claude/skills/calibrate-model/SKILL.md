@@ -16,6 +16,7 @@ Numbers come from the calibration program, never from you. You prepare the reque
 ## Procedure
 
 1. Take the variables of the job: those with initial value `calibrated`. Do not assign a value that the specification already gives (CA-08).
+   If the user has set such a value in the forms, the specification contains it as `initial.override`. Propose this value again, with the user as source, unless there is a reason against it. If your request differs, the program shows both values to the user (CA-10).
 2. Choose routines:
 
    | Situation | Routine |
@@ -42,7 +43,7 @@ Request, report, and through the program `scenarios/scenarios.json`.
 
 ## Checks
 
-CA-01 to CA-09; `validate_config`; initial balance sheet within the tolerance.
+CA-01 to CA-10; `validate_config`; initial balance sheet within the tolerance.
 
 ## Stop and ask the user when
 

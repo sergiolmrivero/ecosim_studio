@@ -17,6 +17,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import small  # noqa: E402
 
 FLAGS = os.environ.get('RECORDED', '').split()
+ADAPT = json.loads(os.environ.get('ADAPT', '[]'))   # [old text, new text]: how to adapt a caller
+
+
+def body_of(spec, stub):
+    """What Claude writes for an equation that is not that of the reference model."""
+    name = re.search(r'Equation: (\S+)', stub).group(1)
+    equation = next(e for e in spec['equations'] if e['id'] == name)
+    return stub[:stub.index('raise NotImplementedError')] + \
+        f'return {equation["cases"][0]["expression"]}'
 
 
 @dataclass
@@ -45,6 +54,8 @@ class ToolUseBlock:
 @dataclass
 class AssistantMessage:
     content: list
+    usage: dict | None = None
+    message_id: str | None = None
 
 
 @dataclass
@@ -103,7 +114,10 @@ class ClaudeSDKClient:
     async def receive_response(self):
         self.messages = []
         job, stage = self.job, self.job['stage']
-        yield AssistantMessage([TextBlock(f'Working on {stage}')])
+        usage = {'input_tokens': 1000, 'output_tokens': 200, 'cache_read_input_tokens': 10000,
+                 'cache_creation_input_tokens': 0}
+        for part in ('Working', 'Still working'):  # one answer in two parts, counted once
+            yield AssistantMessage([TextBlock(f'{part} on {stage}')], usage, 'message_1')
         if 'slow' in FLAGS:
             await asyncio.sleep(60)
         if 'offline' in FLAGS:
@@ -202,11 +216,30 @@ class ClaudeSDKClient:
         for item in items:
             path, _, name = item.partition(': ')
             source = (self.root / path).read_text(encoding='utf-8')
-            new = small.reference(path, name)
+            old = small.function(source, name)
+            spec = json.loads((self.root / 'docs/model_spec.json').read_text(encoding='utf-8'))
+            if 'NotImplementedError' not in old and not job['findings']:   # exists already and uses a changed item
+                if ADAPT and ADAPT[0] in old:
+                    await self.tool('Edit', path, old_string=old, new_string=old.replace(*ADAPT))
+                continue
+            path_in_model = path.removeprefix('.ecosimstudio/proposals/')
+            known = {e['id']: e['cases'] for e in small.read_spec()['equations']}
+            equation = re.search(r'Equation: (\S+)', old)
+            if equation and next(e['cases'] for e in spec['equations'] if e['id'] == equation.group(1)
+                                 ) != known.get(equation.group(1)):
+                new = body_of(spec, old)
+            else:
+                new = small.reference(path_in_model, name)
+                if ADAPT:
+                    new = new.replace(*ADAPT)
             if name == 'FirmEquations.price' and (
                     'always_wrong' in FLAGS or 'wrong_sign' in FLAGS and not job['findings']):
                 new = new.replace('1 + markup', '1 - markup')
-            await self.tool('Edit', path, old_string=small.function(source, name), new_string=new)
+            await self.tool('Edit', path, old_string=old, new_string=new)
+            if 'meddle' in FLAGS:   # an agent that also "improves" what it was not asked to
+                text = (self.root / path).read_text(encoding='utf-8')
+                await self.tool('Write', path, content=text.replace('productivity * workers',
+                                                                    'workers * productivity'))
             handover['completed_items'].append(item)
             written += 1
             if 'crash' in FLAGS and written == 5:
