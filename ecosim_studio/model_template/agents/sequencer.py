@@ -14,6 +14,9 @@ class PeriodSequencer(EventAgent):
     """Runs the phases of the specification, in their order, in every period."""
 
     def on_start(self, now):
+        # The framework seeds a run with the name of the scenario too. Without the name,
+        # run n of every scenario draws the same random numbers.
+        self.simulation.seed_run('', self.simulation.schedule.run_nr)
         self._log = []
         self._changes = self._read_changes()
         self._restore()
