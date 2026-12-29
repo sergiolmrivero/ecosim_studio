@@ -1,4 +1,4 @@
-/* EcoSim Studio charts: small SVG line charts and histograms, no dependencies.
+/* EcoSimStudio charts: small SVG line charts and histograms, no dependencies.
  *
  * Line chart: each replica is a thin de-emphasized line, the mean across
  * replicas is the 2px accent line with an end dot and an end label. A

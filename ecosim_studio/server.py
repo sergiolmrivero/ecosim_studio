@@ -1,4 +1,4 @@
-"""HTTP server of EcoSim Studio: static web app + JSON API (standard library only).
+"""HTTP server of EcoSimStudio: static web app + JSON API (standard library only).
 
 Listens on 127.0.0.1 by default: the API reads and writes files of the
 workspace and starts simulations, so it is meant for local use.
@@ -12,7 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import codegen
+from . import __version__, codegen, migrate
 from .projects import DISTRIBUTIONS, StudioError, Workspace, convert_var_dists, test_distribution
 from .results import Executions
 
@@ -91,6 +91,41 @@ def export_project(studio, q, body, project):
 def remove_link(studio, q, body, project):
     studio.workspace.remove_link(project)
     return {'ok': True}
+
+
+# ----------------------------------------------------------------------
+# conversion of projects written for the former framework
+# ----------------------------------------------------------------------
+
+@route('GET', '/api/projects/<project>/migration')
+def migration_plan(studio, q, body, project):
+    return migrate.plan(studio.workspace.project(project).path)
+
+
+@route('POST', '/api/projects/<project>/migration')
+def migration_apply(studio, q, body, project):
+    """Convert the project. Body: token of the plan, mentions (paths of texts)."""
+    path = _idle_project(studio, project)
+    try:
+        result = migrate.apply(path, body.get('token'), body.get('mentions') or [])
+    except migrate.MigrationError as error:
+        raise StudioError(str(error))
+    return {**result, 'import_error': migrate.check_imports(path)}
+
+
+@route('POST', '/api/projects/<project>/migration/restore')
+def migration_restore(studio, q, body, project):
+    try:
+        return migrate.restore(_idle_project(studio, project), body.get('backup', ''))
+    except migrate.MigrationError as error:
+        raise StudioError(str(error))
+
+
+def _idle_project(studio, project):
+    path = studio.workspace.project(project).path
+    if studio.executions.running(project):
+        raise StudioError('Wait for the running executions of this project, or cancel them')
+    return path
 
 
 # ----------------------------------------------------------------------
@@ -201,6 +236,9 @@ def start_execution(studio, q, body, project):
         seed = int(body.get('seed', 42))
     except (TypeError, ValueError):
         raise StudioError('A semente deve ser um inteiro')
+    problem = migrate.run_problem(p.path)
+    if problem:
+        raise StudioError(problem)
     exec_id = studio.executions.start(p, body.get('model_file', 'model.json'),
                                       body.get('scenarios_file', 'scenarios.json'),
                                       seed, body.get('label', ''))
@@ -269,7 +307,7 @@ def execution_csv(studio, q, body, project, exec_id):
 
 def make_handler(studio):
     class Handler(BaseHTTPRequestHandler):
-        server_version = 'EcoSimStudio/0.1'
+        server_version = f'EcoSimStudio/{__version__}'
 
         def log_message(self, fmt, *args):
             if not self.path.startswith('/api/') or '/executions/' not in self.path:
@@ -354,7 +392,7 @@ def make_handler(studio):
 def serve(workspace_dir, host='127.0.0.1', port=8765):
     studio = Studio(workspace_dir)
     httpd = ThreadingHTTPServer((host, port), make_handler(studio))
-    print(f'EcoSim Studio em http://{host}:{port}  (workspace: {studio.workspace.root})')
+    print(f'EcoSimStudio em http://{host}:{port}  (workspace: {studio.workspace.root})')
     print('Ctrl+C para encerrar.')
     try:
         httpd.serve_forever()

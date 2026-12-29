@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Starts EcoSim Studio and opens the interface in the default browser.
+# Starts EcoSimStudio and opens the interface in the default browser.
 #
 #   ./run_studio.sh                              # http://127.0.0.1:8765
 #   ./run_studio.sh --port 9000                  # other options go to run_studio.py
 #   ./run_studio.sh --link ../../models/Kaldor_Schumpeter
+#   ./run_studio.sh migrate ../../models/Old_Model   # convert to ABMEcoSim
 #   PYTHON=/path/venv/bin/python ./run_studio.sh
 #
 # Ctrl+C stops the server.
@@ -20,11 +21,16 @@ if [[ -z "${PYTHON:-}" ]]; then
     PYTHON="${PYTHON:-python3}"
 fi
 
-if ! "$PYTHON" -c "import EcoSimpy, numpy, pandas, pyarrow" 2>/dev/null; then
-    echo "Error: '$PYTHON' cannot find EcoSimpy/numpy/pandas/pyarrow." >&2
+if ! "$PYTHON" -c "import ABMEcoSim, numpy, pandas, pyarrow" 2>/dev/null; then
+    echo "Error: '$PYTHON' cannot find ABMEcoSim/numpy/pandas/pyarrow." >&2
     echo "Install with: $PYTHON -m pip install -r requirements.txt" >&2
     echo "or set PYTHON=/path/to/venv/bin/python" >&2
     exit 1
+fi
+
+# "migrate" converts a project and does not start the server.
+if [[ "${1:-}" == "migrate" ]]; then
+    exec "$PYTHON" "$HERE/run_studio.py" "$@"
 fi
 
 # Reads --host/--port from arguments to build the URL.
@@ -63,5 +69,5 @@ open_browser() {
     echo "Warning: server did not respond at $URL; open the address manually." >&2
 ) &
 
-echo "EcoSim Studio at $URL (Ctrl+C to stop)"
+echo "EcoSimStudio at $URL (Ctrl+C to stop)"
 exec "$PYTHON" "$HERE/run_studio.py" "$@"

@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Start EcoSim Studio from the source folder (without installing it).
+"""Start EcoSimStudio from the source folder (without installing it).
 
     python run_studio.py                      # http://127.0.0.1:8765
     python run_studio.py --port 9000 --workspace /path/to/workspace
@@ -18,4 +18,4 @@ sys.path.insert(0, str(HERE))
 from ecosim_studio.cli import main  # noqa: E402
 
 if __name__ == '__main__':
-    main(default_workspace=HERE / 'workspace')
+    sys.exit(main(default_workspace=HERE / 'workspace'))

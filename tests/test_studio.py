@@ -1,4 +1,4 @@
-"""Tests of EcoSim Studio (standard library unittest; no pytest needed).
+"""Tests of EcoSimStudio (standard library unittest; no pytest needed).
 
     cd apps/ecosim_studio
     python -m unittest discover -s tests -v

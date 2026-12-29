@@ -1,16 +1,16 @@
-"""Run one EcoSimpy simulation into an execution folder (subprocess entry point).
+"""Run one ABMEcoSim simulation into an execution folder (subprocess entry point).
 
     python -m ecosim_studio.runner --project DIR --exec-dir DIR \
         --model models/model.json --scenarios scenarios/scenarios.json --seed 42
 
 --model and --scenarios are paths relative to the project (or absolute), in
-any folder: EcoSimpy's ``models``/``scenarios`` paths are pointed to the
+any folder: ABMEcoSim's ``models``/``scenarios`` paths are pointed to the
 folder of each chosen file. A bare name (model.json) means the file in the
 project's models/ (scenarios/) folder, as before.
 
 Follows execute_model.py and the notebook Kaldor_Schumpeter_corrigido.ipynb:
-a config_resolved.json points EcoSimpy's runs/results folders to the
-execution folder (the project folder is only read), seeds are fixed, and
+a config_resolved.json points ABMEcoSim's runs/results folders to the
+execution folder (the project folder is only read), the seed is fixed, and
 the observers' parquet files are listed in metadata.json. Progress and
 errors are written to status.json; stdout/stderr go to log.txt (handled by
 the server). Each run is a fresh process, so the project's ``agents`` and
@@ -19,7 +19,6 @@ the server). Each run is a fresh process, so the project's ``agents`` and
 import argparse
 import datetime as dt
 import json
-import random
 import sys
 import time
 import traceback
@@ -63,8 +62,9 @@ def main(argv=None):
     write_status(exec_dir, state='running', started=dt.datetime.now().isoformat(),
                  model_file=args.model, scenarios_file=args.scenarios, seed=args.seed)
     try:
-        import numpy as np
-        import EcoSimpy
+        from .migrate import block_old_framework
+        block_old_framework()
+        import ABMEcoSim
 
         config_file = project / 'config.json'
         config = (json.loads(config_file.read_text(encoding='utf-8'))
@@ -78,13 +78,12 @@ def main(argv=None):
         (exec_dir / 'config_resolved.json').write_text(json.dumps(config, indent=2),
                                                         encoding='utf-8')
 
-        np.random.seed(args.seed)
-        random.seed(args.seed)
-        sim = EcoSimpy.Simulation(str(exec_dir) + '/', 'config_resolved.json',
-                                  model_file=model_path.name,
-                                  scenarios_file=scenarios_path.name,
-                                  clean_run=False)
-        sim.random.seed(args.seed)
+        # as an argument the seed has precedence over the one in model.json;
+        # the framework seeds random, numpy and sim.random, for each run
+        sim = ABMEcoSim.Simulation(str(exec_dir) + '/', 'config_resolved.json',
+                                   model_file=model_path.name,
+                                   scenarios_file=scenarios_path.name,
+                                   clean_run=False, seed=args.seed)
         sim.shock_seed = args.seed
 
         scenarios = sim.json_scenarios_defs.get('scenarios', {})
@@ -105,7 +104,7 @@ def main(argv=None):
             'file': str(Path(observer.filename).resolve()),
         } for name, observer in sim.observers.items()]
         metadata = {
-            'seed': args.seed, 'python': sys.version, 'EcoSimpy': EcoSimpy.__file__,
+            'seed': args.seed, 'python': sys.version, 'ABMEcoSim': ABMEcoSim.__file__,
             'project': str(project), 'model_file': args.model,
             'scenarios_file': args.scenarios, 'model': sim.json_model_defs,
             'scenarios': sim.json_scenarios_defs, 'observers': observers,

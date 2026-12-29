@@ -1,33 +1,58 @@
-"""Command line entry point of EcoSim Studio.
+"""Command line entry point of EcoSimStudio.
 
     ecosim-studio                       # http://127.0.0.1:8765, workspace ./workspace
     ecosim-studio --port 9000 --workspace /path/to/workspace
     ecosim-studio --import path/to/models/Kaldor_Schumpeter   # copy the project
     ecosim-studio --link   path/to/models/Kaldor_Schumpeter   # edit in place
+    ecosimstudio migrate path/to/project   # convert to ABMEcoSim (see migrate.py)
 
-Same as ``python -m ecosim_studio``. Use the Python interpreter of the
-environment where EcoSimpy is installed.
+The commands ``ecosim-studio`` and ``ecosimstudio`` are the same. Same as ``python -m ecosim_studio``. Use the Python interpreter of the
+environment where ABMEcoSim is installed.
 """
 import argparse
+import sys
 import webbrowser
 from pathlib import Path
 
-from . import __version__
+from . import __version__, migrate
 from .projects import StudioError, Workspace
 from .server import serve
 
 
+def _find_project(default_workspace):
+    """Folder of a project given as a path or as its name in the workspace."""
+    def find(text, workspace):
+        if Path(text).is_dir():
+            return Path(text).resolve()
+        root = Path(workspace or default_workspace)
+        if not root.is_dir():  # do not create a workspace just to look
+            raise StudioError(f'Project not found: {text}')
+        return Workspace(root).project(text).path
+    return find
+
+
 def main(argv=None, default_workspace=None):
-    parser = argparse.ArgumentParser(prog='ecosim-studio', description='EcoSim Studio')
+    argv = sys.argv[1:] if argv is None else list(argv)
+    default_workspace = default_workspace or Path.cwd() / 'workspace'
+    if argv[:1] == ['migrate']:
+        try:
+            return migrate.command(argv[1:], _find_project(default_workspace))
+        except (StudioError, migrate.MigrationError) as error:
+            print(f'Error: {error}', file=sys.stderr)
+            return 1
+
+    parser = argparse.ArgumentParser(
+        prog='ecosimstudio', description='EcoSimStudio',
+        epilog='To convert a project to ABMEcoSim: ecosimstudio migrate <project>')
     parser.add_argument('--version', action='version', version=f'%(prog)s {__version__}')
     parser.add_argument('--host', default='127.0.0.1')
     parser.add_argument('--port', type=int, default=8765)
-    parser.add_argument('--workspace', default=str(default_workspace or Path.cwd() / 'workspace'),
+    parser.add_argument('--workspace', default=str(default_workspace),
                         help='folder of projects and executions (default: ./workspace)')
     parser.add_argument('--import', dest='import_path', metavar='DIR',
-                        help='copy an EcoSimpy project to the workspace')
+                        help='copy an ABMEcoSim project to the workspace')
     parser.add_argument('--link', dest='link_path', metavar='DIR',
-                        help='register an existing EcoSimpy project for in-place editing')
+                        help='register an existing ABMEcoSim project for in-place editing')
     parser.add_argument('--name', help='name of the imported/registered project')
     parser.add_argument('--open', action='store_true', help='open the browser')
     args = parser.parse_args(argv)
@@ -46,4 +71,4 @@ def main(argv=None, default_workspace=None):
 
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main())

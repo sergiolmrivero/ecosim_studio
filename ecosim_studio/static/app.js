@@ -1,4 +1,4 @@
-/* EcoSim Studio - web app (no build step, no dependencies).
+/* EcoSimStudio - web app (no build step, no dependencies).
  * Tabs: Model (model.json), Scenarios (scenarios.json), Code (skeletons),
  * Execution (runs) and Dashboard (results of one execution).
  */
@@ -104,7 +104,7 @@
   // state
   // ------------------------------------------------------------------
   const S = {
-    projects: [], project: null, info: null, distributions: [],
+    projects: [], project: null, info: null, migration: null, distributions: [],
     model: { file: null, data: null, format: null, dirty: false, json: false },
     scen: { file: null, data: null, format: null, dirty: false, json: false, current: null, filters: {} },
     code: { files: [], preview: null, target: 'skeleton', overwrite: false, model: null, scenarios: null },
@@ -148,10 +148,11 @@
     }
   }
 
-  async function openProject(name) {
+  async function openProject(name, offer = true) {
     S.project = name;
     localStorage.setItem('studio.project', name);
     S.info = await api('GET', projectUrl());
+    S.migration = await api('GET', projectUrl('/migration'));
     $('#project-path').textContent = S.info.path;
     $('#project-path').title = S.info.path;
     S.model.file = pickFile(S.info.models, 'models/model.json', 'model.json');
@@ -161,8 +162,87 @@
     S.dash = { ...S.dash, exec: null, summary: null, observer: null, series: null, vars: null, scenario: null };
     await Promise.all([loadModel(S.model.file), loadScenarios(S.scen.file)]);
     renderCode();
+    renderRun();
     await refreshExecutions();
     renderDashboard();
+    if (offer && S.migration.needed) offerMigration().catch(fail);
+  }
+
+  // ------------------------------------------------------------------
+  // projects written for the former framework: convert after confirmation
+  // ------------------------------------------------------------------
+  function migrationDialog({ title, intro, body, ok, cancel }) {
+    const dlg = $('#dlg-migration');
+    $('#migration-title').textContent = title;
+    $('#migration-intro').textContent = intro;
+    $('#migration-body').replaceChildren(...body);
+    $('#migration-ok').textContent = ok || '';
+    $('#migration-ok').classList.toggle('hidden', !ok);
+    $('#migration-cancel').textContent = cancel;
+    dlg.returnValue = '';
+    dlg.showModal();
+    return new Promise((resolve) => {
+      dlg.addEventListener('close', () => resolve(dlg.returnValue === 'ok'), { once: true });
+    });
+  }
+
+  async function offerMigration() {
+    const url = projectUrl('/migration'); // the project may change while the dialog is open
+    const plan = await api('GET', url);
+    const { old, new: current, code, mentions, blockers } = plan;
+    const lines = (f) => `line${f.lines.length > 1 ? 's' : ''} ${f.lines.map((l) => l.line).join(', ')}`;
+    const boxes = mentions.map((f) => h('input', { type: 'checkbox', 'aria-label': `Change texts of ${f.path}` }));
+    const details = (f) => h('details', {}, h('summary', { text: 'Show differences' }), diffView(f.diff));
+    const body = [];
+    if (code.length) {
+      body.push(h('h4', { text: 'Code to convert' }), h('ul', { class: 'sync-list' }, code.map((f) => h('li', {},
+        h('div', { class: 'sync-row' }, h('span', { class: 'mono', text: f.path }), h('span', { class: 'badge', text: lines(f) })),
+        details(f)))));
+    }
+    if (blockers.length) {
+      body.push(h('h4', { text: 'To change by hand' }),
+        h('p', { class: 'warn-inline', text: 'The project cannot run until these places are changed.' }),
+        h('ul', { class: 'sync-list' }, blockers.map((b) => h('li', {},
+          h('span', { class: 'mono', text: `${b.path}, line ${b.line}` }), ` ${b.reason}`))));
+    }
+    if (code.length && mentions.length) {
+      body.push(h('h4', { text: 'Comments and texts (optional)' }),
+        h('p', { class: 'muted small', text: `The name ${old} also appears in these texts. Check the files where it should become ${current}.` }),
+        h('ul', { class: 'sync-list' }, mentions.map((f, i) => h('li', {},
+          h('label', { class: 'sync-row' }, boxes[i], h('span', { class: 'mono', text: f.path }), h('span', { class: 'badge', text: lines(f) })),
+          details(f)))));
+    }
+    const accepted = await migrationDialog({
+      title: `Convert this project to ${current}?`,
+      intro: `The project uses ${old}, which was replaced by ${current}. Both have the same functions; only the name changed. `
+        + 'The original files are kept in .studio_backups/. Until the conversion the project can be edited but not run.',
+      body, ok: code.length ? 'Convert' : null, cancel: code.length ? 'Not now' : 'Close',
+    });
+    if (!accepted) return;
+    const project = S.project;
+    const r = await api('POST', url, { token: plan.token, mentions: mentions.filter((f, i) => boxes[i].checked).map((f) => f.path) });
+    toast(`Converted: ${r.converted.length} file${r.converted.length > 1 ? 's' : ''}\nOriginals: .studio_backups/${r.backup}`);
+    if (r.import_error) {
+      const back = await migrationDialog({
+        title: 'The converted code cannot be imported',
+        intro: 'The files were converted, but Python reports the error below. You can go back to the original files, or keep the converted ones and correct the error.',
+        body: [h('pre', { class: 'log', text: r.import_error })],
+        ok: 'Restore the originals', cancel: 'Keep the converted files',
+      });
+      if (back) {
+        await api('POST', `${url}/restore`, { backup: r.backup });
+        toast('Original files restored');
+      }
+    }
+    if (S.project === project) await openProject(project, false);
+  }
+
+  function migrationNotice() {
+    if (!S.migration || !S.migration.needed) return null;
+    return h('p', { class: 'warn-inline' }, `This project uses ${S.migration.old} and cannot run yet. `,
+      h('button', { class: 'btn small', type: 'button', text: S.migration.code.length ? 'Convert…' : 'Show what to change', on: { click: () => {
+        if (confirmDiscard('model') && confirmDiscard('scen')) offerMigration().catch(fail);
+      } } }));
   }
 
   // model/scenario files are paths relative to the project, in any folder
@@ -186,6 +266,7 @@
       if (st.dirty && st.file && !info[key].includes(st.file)) info[key].push(st.file);
     });
     S.info = info;
+    S.migration = await api('GET', projectUrl('/migration'));
   }
 
   // ------------------------------------------------------------------
@@ -596,12 +677,12 @@
   }
 
   // ------------------------------------------------------------------
-  // var_dist: a description {distribution, parameters} drawn by EcoSimpy's
+  // var_dist: a description {distribution, parameters} drawn by ABMEcoSim's
   // probDistributions (picked from /api/distributions, one input per
   // parameter), or an expression evaluated with np (old format, "Custom")
   // ------------------------------------------------------------------
   const DEFAULT_DIST = { distribution: 'uniform', parameters: { low: 0.0, high: 1.0 } };
-  const CUSTOM_DIST_HELP = 'Expression evaluated with np (numpy) by EcoSimpy (old format), e.g. 0.5 + np.random.normal(0.0, 0.1)';
+  const CUSTOM_DIST_HELP = 'Expression evaluated with np (numpy) by ABMEcoSim (old format), e.g. 0.5 + np.random.normal(0.0, 0.1)';
   const isDescription = (dist) => !!dist && typeof dist === 'object' && !Array.isArray(dist);
   const distKey = (name) => String(name || '').trim().replace(/^np\.random\./, '').toLowerCase();
 
@@ -779,7 +860,7 @@
   }
 
   function entityBlocks(scenario, section, modelEntities, title, help) {
-    // modelEntities: [{name, type}] -> blocks keyed by name or type (name first, as EcoSimpy)
+    // modelEntities: [{name, type}] -> blocks keyed by name or type (name first, as ABMEcoSim)
     const init = scenario[section] || (scenario[section] = {});
     const keys = Object.keys(init);
     const cards = [];
@@ -819,7 +900,7 @@
     const nExpr = countExpressions(d);
     if (nExpr) panel.appendChild(h('div', { class: 'toolbar notice' },
       h('span', { class: 'small', text: `${nExpr} distribution(s) written as np expressions (old format). `
-        + 'EcoSimpy 0.2 draws {distribution, parameters} descriptions without evaluating code.' }),
+        + 'ABMEcoSim draws {distribution, parameters} descriptions without evaluating code.' }),
       h('button', { class: 'btn small', type: 'button', text: 'Convert to new format',
         title: 'Convert np.random.<distribution>(...) expressions; a conversion is kept only if it draws the same values',
         on: { click: convertExpressions } })));
@@ -1008,7 +1089,8 @@
             }).catch(fail);
           } } })),
       unsaved,
-      h('p', { class: 'muted small', text: 'Each execution runs in a separate process using EcoSimpy from the server virtual environment (like execute_model.py) and writes observer parquets to a dedicated workspace folder; the project is not changed.' })));
+      migrationNotice(),
+      h('p', { class: 'muted small', text: 'Each execution runs in a separate process using ABMEcoSim from the server virtual environment (like execute_model.py) and writes observer parquets to a dedicated workspace folder; the project is not changed.' })));
 
     panel.appendChild(h('div', { class: 'card', id: 'run-list' }));
     panel.appendChild(h('div', { id: 'run-detail' }));
