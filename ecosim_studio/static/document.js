@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   const { h, api, fail, toast, projectUrl, S } = window.Studio;
-  const { T, TABS, act, post, named, userName, tex, rich, card, button, place, upload, render, openEditor, editorOf, inputLine } = window.SpecTab;
+  const { T, TABS, act, post, named, userName, tex, rich, card, button, place, upload, ACCEPT, render, openEditor, editorOf, inputLine } = window.SpecTab;
   const CHECKED = { accepted: '✓ confirmed', corrected: '✓ corrected by you', pending: '' };
   const CONFIDENCE = { high: 'read without doubt', medium: '! read with some interpretation', low: '⚠ read with doubt' };
   const D = { filter: 'all', page: null, zoom: 100, lines: {} };
@@ -16,7 +16,7 @@
   // upload ------------------------------------------------------------------
   function filesCard() {
     const input = h('input', { type: 'file', multiple: true, class: 'visually-hidden', id: 'document-files',
-      accept: '.tex,.bib,.bbl,.sty,.cls,.png,.jpg,.jpeg,.pdf,.eps,.svg,.zip' });
+      accept: ACCEPT });
     input.addEventListener('change', () => upload([...input.files]).catch(fail));
     const box = h('div', { class: 'card drop' }, h('div', { class: 'spec-row' },
       h('label', { class: 'btn primary', for: 'document-files', text: 'Add files' }), input,

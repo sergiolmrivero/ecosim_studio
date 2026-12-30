@@ -64,8 +64,8 @@ python run_studio.py --open      # workspace em ./workspace, ao lado do run_stud
 
 ## De um documento a um modelo
 
-Escolha **Start from a model document**, adicione o arquivo `.tex`, um PDF ou um ZIP com os arquivos incluídos
-e siga os nove passos, mostrados nas abas *Document*, *Specification* e *Verification*:
+Escolha **Start from a model document**, localize com **Browse…** o arquivo `.tex`, um PDF ou um ZIP com os
+arquivos incluídos (ou arraste-o para a janela) e siga os nove passos, mostrados nas abas *Document*, *Specification* e *Verification*:
 
 | Passo | O que acontece | O que você faz |
 |---|---|---|
@@ -169,7 +169,7 @@ A cópia traz o modelo e seus arquivos de dados (CSV, parquet, ...), mas não o 
 `results/` e `analisys/`, nem caches, `.git`, ambientes virtuais e `.studio_backups/`; o
 `config.json` dela passa a apontar para a cópia.
 
-O botão **Export** copia o projeto atual para uma pasta que você escolhe (um caminho absoluto), por
+O botão **Export** copia o projeto atual para uma pasta que você escolhe com **Browse…**, por
 exemplo para compartilhá-lo ou guardá-lo fora do workspace. A cópia deixa de fora caches, `.git`,
 ambientes virtuais e `.studio_backups/`; o conteúdo de `runs/`, `results/` e `analisys/` só é copiado
 se você pedir. O `config.json` passa a apontar para a nova pasta, então a cópia pode ser importada de
