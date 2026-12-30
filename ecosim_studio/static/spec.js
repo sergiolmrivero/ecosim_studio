@@ -80,7 +80,7 @@
       const event = JSON.parse(message.data);
       event.text = window.I18n.server(event.text);
       T.events.push(event);
-      if (event.kind === 'end') { stopListening(); load().catch(fail); } else renderProgress();
+      if (event.kind === 'end') { stopListening(); window.Studio.reloadFiles().catch(fail).then(load).catch(fail); } else renderProgress();
     };
     source.onerror = () => {
       if (T.source !== source) return;

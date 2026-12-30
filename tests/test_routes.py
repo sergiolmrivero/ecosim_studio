@@ -14,7 +14,7 @@ from pathlib import Path
 from unittest import mock
 
 import small
-from ecosim_studio import checks, documents
+from ecosim_studio import checks, documents, generate
 from ecosim_studio.project import SPEC, write_json
 from ecosim_studio.server import Studio, make_handler
 from ecosim_studio.tools import Toolbox
@@ -274,6 +274,19 @@ class Routes(Case):
         self.assertFalse(self.call('GET', '/api/projects/plain')['from_document'])
         self.call('GET', '/api/projects/plain/workflow', status=404)
         self.assertFalse((self.projects / 'plain/.ecosimstudio').exists())
+
+    def test_files_written_while_the_project_is_open(self):
+        """The specification is no scenarios file; the files are listed as soon as they exist."""
+        root = small.with_spec(self.projects / 'model')
+        found = self.call('GET', '/api/projects/model')
+        self.assertEqual((found['models'], found['scenarios']), ([], []))
+        generate.write_configuration(root)
+        found = self.call('GET', '/api/projects/model')
+        self.assertEqual((found['models'], found['scenarios']),
+                         (['models/model.json'], ['scenarios/scenarios.json']))
+        for kind in ('model', 'scenarios'):
+            name = found['models' if kind == 'model' else kind][0]
+            self.assertTrue(self.call('GET', f'/api/projects/model/{kind}?file={name}')['data'])
 
     def test_unreadable_specification(self):
         root = small.new(self.projects / 'bad')

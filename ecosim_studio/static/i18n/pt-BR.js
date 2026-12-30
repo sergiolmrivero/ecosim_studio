@@ -294,6 +294,9 @@
     "Runs at the same time (empty: one)": "Rodadas ao mesmo tempo (vazio: uma)",
     "Technical options": "Opções técnicas",
     "Identification": "Identificação",
+    "(none)": "(nenhum)",
+    "This file is written when the code is generated, after you have approved the specification.":
+      "Este arquivo é escrito quando o código é gerado, depois que você aprova a especificação.",
     "No model file. Use New file.": "Não há arquivo de modelo. Use Novo arquivo.",
     "Add": "Adicionar",
     "Value": "Valor",

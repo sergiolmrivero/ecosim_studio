@@ -184,7 +184,10 @@
     S.code = { ...S.code, files: [], preview: null, model: null, scenarios: null };
     S.run = { ...S.run, selected: null, model: null, scenarios: null };
     S.dash = { ...S.dash, exec: null, summary: null, observer: null, series: null, vars: null, scenario: null };
-    await Promise.all([loadModel(S.model.file), loadScenarios(S.scen.file)]);
+    // nothing of the former project stays; a file that cannot be read does not stop the opening
+    Object.assign(S.model, { data: null, dirty: false });
+    Object.assign(S.scen, { data: null, dirty: false });
+    await Promise.all([loadModel(S.model.file).catch(fail), loadScenarios(S.scen.file).catch(fail)]);
     renderCode();
     renderRun();
     await refreshExecutions();
@@ -298,16 +301,16 @@
   // Model
   // ------------------------------------------------------------------
   async function loadModel(file) {
-    if (!file) { S.model.data = null; renderModel(); return; }
+    if (!file) { Object.assign(S.model, { file: null, data: null, read: null, dirty: false }); renderModel(); return; }
     const data = await api('GET', projectUrl(`/model?${qs({ file })}`));
-    Object.assign(S.model, { file, data: data.data, format: data.format, dirty: false });
+    Object.assign(S.model, { file, data: data.data, read: JSON.stringify(data.data), format: data.format, dirty: false });
     renderModel();
   }
 
   async function saveModel(file) {
     try {
       const data = await api('PUT', projectUrl('/model'), { file, data: S.model.data, name: userName() });
-      Object.assign(S.model, { file: data.file || file, data: data.data, format: 'new', dirty: false });
+      Object.assign(S.model, { file: data.file || file, data: data.data, read: JSON.stringify(data.data), format: 'new', dirty: false });
       await refreshInfo();
       toast(say`Model saved to ${data.saved}`);
       renderModel();
@@ -458,7 +461,7 @@
     const fresh = kind === 'model' ? newModel : newScenarios;
     return h('div', { class: 'toolbar' },
       h('div', { class: 'group' }, h('span', { class: 'label', text: say('File') }),
-        select(files.length ? files : [['', '(nenhum)']], st.file, (v) => {
+        select(files.length ? files : [['', say('(none)')]], st.file, (v) => {
           if (confirmDiscard(kind)) load(v).catch(fail); else render(kind);
         }, { 'aria-label': say('File') })),
       h('button', { class: 'btn primary', type: 'button', text: say('Save'), disabled: !st.data,
@@ -472,9 +475,9 @@
         const name = await promptDialog(say('New file'), say('File path (.json), relative to the project'), kind === 'model' ? 'models/new_model.json' : 'scenarios/new_scenarios.json');
         if (name) fresh(defFilePath(kind, name));
       } } }),
-      h('button', { class: 'btn ghost', type: 'button', text: say('Reload'), disabled: !st.file,
+      h('button', { class: 'btn ghost', type: 'button', text: say('Reload'),
         title: say('Reread the file and the list of files of the project'),
-        on: { click: () => { if (confirmDiscard(kind)) refreshInfo().then(() => load(st.file)).catch(fail); } } }),
+        on: { click: () => { if (confirmDiscard(kind)) refreshInfo().then(() => load(currentFile(kind))).catch(fail); } } }),
       h('label', { class: 'group' }, h('input', { type: 'checkbox', checked: st.json, on: { change: (e) => {
         st.json = e.target.checked; render(kind);
       } } }), say('Edit JSON')),
@@ -543,7 +546,7 @@
     if (!S.info) return;
     panel.appendChild(fileToolbar('model'));
     const m = S.model.data;
-    if (!m) { panel.appendChild(h('p', { class: 'muted', text: say('No model file. Use New file.') })); return; }
+    if (!m) { panel.appendChild(h('p', { class: 'muted', text: fromSpec() ? say('This file is written when the code is generated, after you have approved the specification.') : say('No model file. Use New file.') })); return; }
     if (S.model.json) { panel.appendChild(jsonEditor('model')); return; }
     const dirty = () => markDirty('model');
     const rerender = () => { dirty(); renderModel(); };
@@ -650,9 +653,9 @@
   // Scenarios
   // ------------------------------------------------------------------
   async function loadScenarios(file) {
-    if (!file) { S.scen.data = null; renderScenarios(); return; }
+    if (!file) { Object.assign(S.scen, { file: null, data: null, read: null, dirty: false }); renderScenarios(); return; }
     const data = await api('GET', projectUrl(`/scenarios?${qs({ file })}`));
-    Object.assign(S.scen, { file, data: data.data, format: data.format, dirty: false });
+    Object.assign(S.scen, { file, data: data.data, read: JSON.stringify(data.data), format: data.format, dirty: false });
     const names = Object.keys(S.scen.data.scenarios || {});
     if (!names.includes(S.scen.current)) S.scen.current = names[0] || null;
     renderScenarios();
@@ -661,7 +664,7 @@
   async function saveScenarios(file) {
     try {
       const data = await api('PUT', projectUrl('/scenarios'), { file, data: S.scen.data, name: userName() });
-      Object.assign(S.scen, { file: data.file || file, data: data.data, format: 'new', dirty: false });
+      Object.assign(S.scen, { file: data.file || file, data: data.data, read: JSON.stringify(data.data), format: 'new', dirty: false });
       await refreshInfo();
       toast(say`Scenarios saved to ${data.saved}`);
       renderScenarios();
@@ -926,7 +929,7 @@
     if (!S.info) return;
     panel.appendChild(fileToolbar('scen'));
     const d = S.scen.data;
-    if (!d) { panel.appendChild(h('p', { class: 'muted', text: say('No scenario file. Use New file.') })); return; }
+    if (!d) { panel.appendChild(h('p', { class: 'muted', text: fromSpec() ? say('This file is written when the code is generated, after you have approved the specification.') : say('No scenario file. Use New file.') })); return; }
     if (S.scen.json) { panel.appendChild(jsonEditor('scen')); return; }
     const scenarios = d.scenarios || (d.scenarios = {});
     const rerender = () => { markDirty('scen'); renderScenarios(); };
@@ -1221,6 +1224,7 @@
     if (['document', 'spec', 'verification'].includes(name) && window.SpecTab && S.project) window.SpecTab.load().catch(fail);
     if (name === 'model') refreshFileTab('model');
     if (name === 'scenarios') refreshFileTab('scen');
+    if (['model', 'scenarios', 'code'].includes(name) && S.project) reloadFiles().catch(fail);
   }
 
   /** Show the current file list on the Model/Scenarios tab. In JSON mode only the
@@ -1646,6 +1650,8 @@
       openProject(e.target.value).catch(fail);
     });
     window.addEventListener('beforeunload', (e) => { if (S.model.dirty || S.scen.dirty) { e.preventDefault(); e.returnValue = ''; } });
+    // Claude Code may have written files while this window was in the background
+    window.addEventListener('focus', () => { reloadFiles().catch(() => {}); });
     let resizeTimer;
     window.addEventListener('resize', () => {
       clearTimeout(resizeTimer);
@@ -1670,12 +1676,32 @@
       }).catch(fail);
   }
 
-  /** After another tab changed populations or values. */
+  /** The open file if it still exists, or else the usual one. */
+  function currentFile(kind) {
+    return kind === 'model' ? pickFile(S.info.models, S.model.file, 'models/model.json')
+      : pickFile(S.info.scenarios, S.scen.file, 'scenarios/scenarios.json');
+  }
+
+  /** Show what is on the disk: a job, Claude Code or another tab may have written files.
+   * Changes that are not saved, and JSON text being edited, stay; a file that did not change is not drawn again. */
   async function reloadFiles() {
-    if (!S.info || S.model.dirty || S.scen.dirty) return;
+    if (!S.info || !S.project) return;
+    const project = S.project, code = JSON.stringify(S.info.code);
     await refreshInfo();
-    await loadModel(pickFile(S.info.models, S.model.file));
-    await loadScenarios(pickFile(S.info.scenarios, S.scen.file));
+    if (project !== S.project) return;
+    for (const [kind, path, load] of [['model', 'model', loadModel], ['scen', 'scenarios', loadScenarios]]) {
+      const st = S[kind], file = currentFile(kind);
+      const typed = () => $(`#tab-${kind === 'model' ? 'model' : 'scenarios'} .json-card textarea`);
+      const busy = () => st.dirty || (st.json && st.data && typed() && typed().value !== JSON.stringify(st.data, null, 2));
+      if (busy()) continue;
+      if (file) {
+        const found = await api('GET', projectUrl(`/${path}?${qs({ file })}`));
+        if (project !== S.project) return;
+        if (busy() || (file === st.file && JSON.stringify(found.data) === st.read)) continue;
+      } else if (!st.file) continue;
+      await load(file);
+    }
+    if (code !== JSON.stringify(S.info.code) && $('#tab-code').classList.contains('active')) renderCode();
   }
 
   window.Studio = { h, api, toast, fail, S, qs, refreshExecutions, statusBadge, openDashboard, projectUrl, promptDialog, loadProjects, switchTab, reloadFiles, select,

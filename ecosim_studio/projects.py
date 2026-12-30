@@ -39,7 +39,7 @@ import numpy as np
 
 from ABMEcoSim import normalize_model_defs, normalize_scenarios_defs, probDistributions
 
-from .project import is_spec_project
+from .project import SPEC, is_spec_project
 
 NAME_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$')
 JSON_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}\.json$')
@@ -252,6 +252,8 @@ def scan_definitions(path):
             if not name.endswith('.json') or name.startswith('.'):
                 continue
             relative = (relative_dir / name).as_posix()
+            if relative == SPEC:  # the specification also has 'scenarios', in another format
+                continue
             file = Path(dirpath) / name
             try:
                 if resolved_root not in file.resolve().parents \
