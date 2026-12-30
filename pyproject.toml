@@ -1,7 +1,7 @@
 [project]
 name = "ecosim-studio"
 dynamic = ["version"]
-description = "Local web interface for ABMEcoSim agent-based models: model and scenario forms, code skeletons, simulation runs and results dashboard"
+description = "From a macroeconomic model document to a verified ABMEcoSim agent-based model: specification, code, simulation runs and results dashboard"
 readme = { file = "README.md", content-type = "text/markdown" }
 license = "GPL-3.0-only"
 license-files = ["LICENSE"]
@@ -37,9 +37,16 @@ classifiers = [
 ]
 dependencies = [
     "ABMEcoSim>=0.3.0,<0.4",
+    "jsonschema>=4.26,<5",
     "numpy",
     "pandas",
     "pyarrow",
+]
+
+[project.optional-dependencies]
+claude = [
+    "claude-agent-sdk>=0.2.205,<0.3",
+    "mcp>=2.4,<3",
 ]
 
 [project.scripts]
@@ -57,11 +64,27 @@ requires = ["setuptools>=77.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
-packages = ["ecosim_studio"]
+packages = [
+    "ecosim_studio",
+    "ecosim_studio.calibration",
+    "ecosim_studio.checks",
+    "ecosim_studio.tools",
+]
 include-package-data = true
 
 [tool.setuptools.package-data]
-ecosim_studio = ["static/*", "codegen_templates.json"]
+ecosim_studio = [
+    "static/*",
+    "codegen_templates.json",
+    "schemas/*.json",
+    "model_template/**/*.py",  # copied into model projects; not a package of this program
+    "claude/*",
+    "claude/.claude-plugin/*",
+    "claude/**/*.md",
+]
+
+[tool.setuptools.exclude-package-data]
+"*" = ["*.pyc"]
 
 [tool.setuptools.dynamic]
 version = { attr = "ecosim_studio.__version__" }

@@ -1,0 +1,196 @@
+"""Replacement for claude_agent_sdk that plays an agent; no network, no cost.
+
+It does with files what Claude would do, one unit at a time, through the same
+hooks. The environment variable RECORDED lists things that go wrong, e.g.
+"wrong_sign question". See test_workflow.py.
+"""
+import asyncio
+import json
+import os
+import re
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+from types import SimpleNamespace
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import small  # noqa: E402
+
+FLAGS = os.environ.get('RECORDED', '').split()
+
+
+@dataclass
+class HookMatcher:
+    matcher: str | None = None
+    hooks: list = field(default_factory=list)
+    timeout: float | None = None
+    on_failure: str | None = None
+
+
+class ClaudeAgentOptions(SimpleNamespace):
+    pass
+
+
+@dataclass
+class TextBlock:
+    text: str
+
+
+@dataclass
+class ToolUseBlock:
+    name: str
+    input: dict
+
+
+@dataclass
+class AssistantMessage:
+    content: list
+
+
+@dataclass
+class ResultMessage:
+    subtype: str = 'success'
+    is_error: bool = False
+    num_turns: int = 1
+    total_cost_usd: float = 0.01
+    usage: dict = field(default_factory=dict)
+    result: str = ''
+    errors: list = field(default_factory=list)
+    api_error_status: int | None = None
+
+
+class ClaudeSDKClient:
+    def __init__(self, options):
+        self.options, self.root = options, Path(options.cwd)
+
+    async def connect(self):
+        with open(self.root / 'options.json', 'w') as file:  # looked at by the tests
+            json.dump({k: v for k, v in vars(self.options).items() if k != 'hooks'}, file)
+
+    async def disconnect(self):
+        pass
+
+    async def interrupt(self):
+        pass
+
+    async def query(self, prompt):
+        name = re.match(r'Job (\S+)\.', prompt).group(1)
+        self.job = json.loads((self.root / f'.ecosimstudio/jobs/{name}.json').read_text())
+
+    async def tool(self, tool, path, **arguments):
+        """One tool call through the hooks; returns False if refused."""
+        arguments['file_path'] = str(path) if Path(path).is_absolute() else str(self.root / path)
+        self.messages.append(AssistantMessage([ToolUseBlock(tool, arguments)]))
+        data = {'tool_name': tool, 'tool_input': arguments}
+        for matcher in self.options.hooks['PreToolUse']:
+            for hook in matcher.hooks:
+                answer = await hook({**data, 'hook_event_name': 'PreToolUse'}, None, None)
+                if answer.get('hookSpecificOutput', {}).get('permissionDecision') == 'deny':
+                    return False
+        target = Path(arguments['file_path'])
+        if tool == 'Write':
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(arguments['content'], encoding='utf-8')
+        elif tool == 'Edit':
+            text = target.read_text(encoding='utf-8')
+            target.write_text(text.replace(arguments['old_string'], arguments['new_string'], 1),
+                              encoding='utf-8')
+        for matcher in self.options.hooks['PostToolUse']:
+            for hook in matcher.hooks:
+                await hook({**data, 'hook_event_name': 'PostToolUse'}, None, None)
+        return True
+
+    async def receive_response(self):
+        self.messages = []
+        job, stage = self.job, self.job['stage']
+        yield AssistantMessage([TextBlock(f'Working on {stage}')])
+        if 'slow' in FLAGS:
+            await asyncio.sleep(60)
+        if 'offline' in FLAGS:
+            yield ResultMessage('error_during_execution', True, errors=['network unreachable'])
+            return
+        handover = {'result': 'done', 'summary': f'{job["role"]} finished {stage}.',
+                    'completed_items': [], 'next': {'to': 'none'}}
+        await getattr(self, stage)(job, handover)
+        for message in self.messages:
+            yield message
+        if 'no_handover' not in FLAGS:
+            await self.tool('Write', f'.ecosimstudio/handoff/{job["job"]}.json',
+                            content=json.dumps(handover))
+        for matcher in self.options.hooks['Stop']:
+            for hook in matcher.hooks:
+                await hook({'hook_event_name': 'Stop', 'stop_hook_active': False}, None, None)
+        yield ResultMessage()
+
+    # the agents -------------------------------------------------------------
+
+    async def intake(self, job, handover):
+        await self.tool('Write', 'docs/extraction/inventory.json',
+                        content=json.dumps(small.inventory(self.root)))
+
+    async def formalize(self, job, handover):
+        await self.tool('Write', 'docs/model_spec.json',
+                        content=json.dumps(self.specification(), indent=2))
+
+    def specification(self):
+        data = small.read_spec('read')
+        for scenario in data['scenarios']:
+            scenario['runs'] = 3
+        for v in [x for part in ('variables', 'equations', 'phases', 'markets', 'agents',
+                                 'transactions') for x in data[part]]:
+            if v['provenance']['status'] == 'inferred':
+                data['issues'].append({
+                    'id': f'supplied_{len(data["issues"]) + 1}', 'category': 'missing',
+                    'blocking': False, 'status': 'open', 'question': f'Is {v["id"]} right?',
+                    'items': [v['id']], 'options': [{'id': 'yes', 'label': 'Yes'}]})
+        return data
+
+    async def check(self, job, handover):
+        path = self.root / 'docs/model_spec.json'
+        data = json.loads(path.read_text(encoding='utf-8'))
+        if job['role'] == 'document-reader':
+            return  # the decision keeps the equation
+        if 'question' in FLAGS and not any(i['id'] == 'markup' for i in data['issues']):
+            data['issues'].append({
+                'id': 'markup', 'category': 'contradiction', 'blocking': True, 'status': 'open',
+                'question': 'Is the markup added to unit labor cost?', 'items': ['firm.price'],
+                'options': [{'id': 'keep', 'label': 'Keep the equation', 'recommended': True},
+                            {'id': 'change', 'label': 'Change it'}]})
+            await self.tool('Write', path, content=json.dumps(data, indent=2))
+            handover.update(result='needs_user', issues_raised=['markup'], next={'to': 'user'})
+
+    async def generate_code(self, job, handover):
+        written = 0
+        items = list(job['items'])
+        if not items:  # a repair: write the named functions again
+            items = [f'agents/equations/{i.split(".")[0]}.py: '
+                     f'{i.split(".")[0].capitalize()}Equations.{i.split(".")[1]}'
+                     for f in job['findings'] for i in f['items']]
+        for item in items:
+            path, _, name = item.partition(': ')
+            source = (self.root / path).read_text(encoding='utf-8')
+            new = small.reference(path, name)
+            if name == 'FirmEquations.price' and (
+                    'always_wrong' in FLAGS or 'wrong_sign' in FLAGS and not job['findings']):
+                new = new.replace('1 + markup', '1 - markup')
+            await self.tool('Edit', path, old_string=small.function(source, name), new_string=new)
+            handover['completed_items'].append(item)
+            written += 1
+            if 'crash' in FLAGS and written == 5:
+                os._exit(9)
+
+    async def verify(self, job, handover):
+        if job['role'] == 'code-generator':
+            return await self.generate_code(job, handover)
+        if 'forbidden' in FLAGS:
+            refused = not await self.tool('Write', 'agents/household.py', content='')
+            handover['summary'] += ' Refused.' if refused else ' Written.'
+        await self.tool('Write', 'tests/test_more.py', content=(
+            'import sys\nimport unittest\nfrom pathlib import Path\n\n'
+            'sys.path.insert(0, str(Path(__file__).resolve().parent.parent))\n\n'
+            'from agents import equations  # noqa: E402\n\n\nclass More(unittest.TestCase):\n'
+            '    def test_output(self):\n        """Equation: firm.output"""\n'
+            '        self.assertEqual(equations.FirmEquations.output(2, 9), 18)\n'))
+
+    async def run_analyse(self, job, handover):
+        await self.tool('Write', 'results/reports/scenarios.md', content='# Scenarios\n')

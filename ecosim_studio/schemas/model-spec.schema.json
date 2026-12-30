@@ -1,0 +1,279 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ecosimstudio.local/schemas/model-spec.schema.json",
+  "title": "EcoSimStudio structured model specification",
+  "type": "object",
+  "required": ["schema_version", "metadata", "agents", "variables", "equations", "markets", "instruments", "transactions", "phases", "scenarios", "issues", "approval"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {"type": "string"},
+    "schema_version": {"const": "1.0"},
+    "metadata": {
+      "type": "object",
+      "required": ["model_id", "name", "period", "language", "documents"],
+      "additionalProperties": false,
+      "properties": {
+        "model_id": {"$ref": "common.schema.json#/$defs/name"},
+        "name": {"type": "string", "minLength": 1},
+        "description": {"type": "string"},
+        "language": {"type": "string", "description": "Language of the questions put to the user, e.g. en or pt-BR"},
+        "references": {"type": "array", "items": {"type": "string"}},
+        "period": {
+          "type": "object", "required": ["unit", "provenance"], "additionalProperties": false,
+          "properties": {"unit": {"enum": ["day", "week", "month", "quarter", "year"]}, "provenance": {"$ref": "common.schema.json#/$defs/provenance"}}
+        },
+        "stock_flow_consistent": {"type": "boolean", "default": true, "description": "false only when the user decided that the model has no closed accounting"},
+        "documents": {
+          "type": "array", "description": "Empty for a specification written by hand",
+          "items": {
+            "type": "object", "required": ["path", "format", "sha256", "main"], "additionalProperties": false,
+            "properties": {"path": {"type": "string"}, "format": {"$ref": "common.schema.json#/$defs/document_format"}, "sha256": {"$ref": "common.schema.json#/$defs/hash"}, "main": {"type": "boolean"}}
+          }
+        },
+        "assumptions": {
+          "type": "array",
+          "items": {"type": "object", "required": ["id", "text", "provenance"], "additionalProperties": false,
+            "properties": {"id": {"$ref": "common.schema.json#/$defs/name"}, "text": {"type": "string"}, "provenance": {"$ref": "common.schema.json#/$defs/provenance"}}}
+        }
+      }
+    },
+    "agents": {
+      "type": "array", "minItems": 1,
+      "items": {
+        "type": "object", "required": ["id", "class_name", "prefix", "population", "sector", "provenance"], "additionalProperties": false,
+        "properties": {
+          "id": {"$ref": "common.schema.json#/$defs/name"},
+          "class_name": {"$ref": "common.schema.json#/$defs/class_name", "description": "agent_type in model.json"},
+          "prefix": {"type": "string", "pattern": "^[A-Z][A-Z0-9]*$", "description": "agent_prefix in model.json"},
+          "base": {"$ref": "common.schema.json#/$defs/name", "description": "Group of agents that share equations, e.g. firm"},
+          "symbol": {"type": "string"},
+          "role": {"type": "string"},
+          "sector": {"type": "string", "description": "Column of the balance sheet"},
+          "population": {"type": "object", "required": ["value"], "additionalProperties": false,
+            "properties": {"value": {"type": "integer", "minimum": 1}, "symbol": {"type": "string"}, "provenance": {"$ref": "common.schema.json#/$defs/provenance"}}},
+          "provenance": {"$ref": "common.schema.json#/$defs/provenance"}
+        }
+      }
+    },
+    "variables": {"type": "array", "items": {"$ref": "#/$defs/variable"}},
+    "equations": {"type": "array", "items": {"$ref": "#/$defs/equation"}},
+    "markets": {"type": "array", "items": {"$ref": "#/$defs/market"}},
+    "instruments": {
+      "type": "array", "description": "Rows of the balance sheet",
+      "items": {
+        "type": "object", "required": ["id", "label", "kind"], "additionalProperties": false,
+        "properties": {
+          "id": {"$ref": "common.schema.json#/$defs/name"}, "label": {"type": "string"},
+          "kind": {"enum": ["financial", "real"], "description": "A financial row sums to zero; a real row sums to the real assets"},
+          "holders": {"type": "array", "items": {"$ref": "common.schema.json#/$defs/name"}},
+          "issuers": {"type": "array", "items": {"$ref": "common.schema.json#/$defs/name"}},
+          "valuation": {"type": "string", "description": "How a real asset is valued, e.g. current unit cost"}
+        },
+        "allOf": [{"if": {"properties": {"kind": {"const": "financial"}}}, "then": {"required": ["holders", "issuers"]}, "else": {"required": ["holders", "valuation"]}}]
+      }
+    },
+    "transactions": {"type": "array", "items": {"$ref": "#/$defs/transaction"}},
+    "phases": {
+      "type": "array", "minItems": 1, "description": "Order of events in one period",
+      "items": {
+        "type": "object", "required": ["order", "id", "kind", "actors", "actions", "provenance"], "additionalProperties": false,
+        "properties": {
+          "order": {"type": "integer", "minimum": 1},
+          "id": {"$ref": "common.schema.json#/$defs/name"},
+          "kind": {"enum": ["agents", "market", "accounting"]},
+          "actors": {"type": "array", "minItems": 1, "items": {"$ref": "common.schema.json#/$defs/name"}, "description": "Agent ids, or one market id for a market phase"},
+          "actions": {"type": "array", "items": {"type": "object", "required": ["uses"], "additionalProperties": false,
+            "properties": {"uses": {"enum": ["equation", "transaction", "market"]}, "ref": {"type": "string"}, "actor": {"$ref": "common.schema.json#/$defs/name"}, "note": {"type": "string"}}}},
+          "document_event": {"type": "string", "description": "Number or name of the event in the document"},
+          "provenance": {"$ref": "common.schema.json#/$defs/provenance"}
+        }
+      }
+    },
+    "scenarios": {
+      "type": "array", "minItems": 1,
+      "items": {
+        "type": "object", "required": ["id", "name", "runs", "periods", "seed"], "additionalProperties": false,
+        "properties": {
+          "id": {"$ref": "common.schema.json#/$defs/name"}, "name": {"type": "string"},
+          "baseline": {"type": "boolean"}, "runs": {"type": "integer", "minimum": 1}, "periods": {"type": "integer", "minimum": 1},
+          "burn_in": {"type": "integer", "minimum": 0}, "seed": {"type": "integer", "minimum": 0},
+          "changes": {"type": "array", "items": {"type": "object", "required": ["variable", "value"], "additionalProperties": false,
+            "properties": {"variable": {"$ref": "common.schema.json#/$defs/qualified_name"}, "value": {"$ref": "#/$defs/value_source"}, "from_period": {"type": "integer", "minimum": 0}}}}
+        }
+      }
+    },
+    "issues": {"type": "array", "items": {"$ref": "#/$defs/issue"}},
+    "approval": {
+      "type": "object", "required": ["state"], "additionalProperties": false,
+      "properties": {
+        "state": {"enum": ["draft", "approved", "superseded"]},
+        "approved_by": {"type": "string"}, "approved_at": {"$ref": "common.schema.json#/$defs/timestamp"},
+        "content_hash": {"$ref": "common.schema.json#/$defs/hash", "description": "Hash of the specification without this approval block"}
+      },
+      "allOf": [{"if": {"properties": {"state": {"const": "approved"}}}, "then": {"required": ["approved_by", "approved_at", "content_hash"]}}]
+    }
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"approval": {"properties": {"state": {"const": "approved"}}}}},
+      "then": {
+        "properties": {
+          "issues": {"items": {"not": {"properties": {"blocking": {"const": true}, "status": {"const": "open"}}, "required": ["blocking", "status"]}}},
+          "equations": {"items": {"properties": {"provenance": {"properties": {"status": {"enum": ["confirmed", "decided"]}}}}}},
+          "agents": {"items": {"properties": {"provenance": {"properties": {"status": {"not": {"const": "inferred"}}}}}}},
+          "variables": {"items": {"properties": {"provenance": {"properties": {"status": {"not": {"const": "inferred"}}}}}}},
+          "markets": {"items": {"properties": {"provenance": {"properties": {"status": {"not": {"const": "inferred"}}}}}}},
+          "transactions": {"items": {"properties": {"provenance": {"properties": {"status": {"not": {"const": "inferred"}}}}}}},
+          "phases": {"items": {"properties": {"provenance": {"properties": {"status": {"not": {"const": "inferred"}}}}}}}
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "value_source": {
+      "oneOf": [
+        {"type": "object", "required": ["type", "value"], "additionalProperties": false, "properties": {"type": {"const": "constant"}, "value": {"$ref": "common.schema.json#/$defs/scalar"}}},
+        {"type": "object", "required": ["type", "dist"], "additionalProperties": false, "properties": {"type": {"const": "distribution"}, "dist": {"$ref": "common.schema.json#/$defs/distribution"}}},
+        {"type": "object", "required": ["type"], "additionalProperties": false, "properties": {"type": {"const": "calibrated"}, "dispersion": {"type": "number", "minimum": 0, "description": "Coefficient of variation across economic agents; absent or 0 gives equal values"}, "dispersion_family": {"enum": ["lognormal", "normal"]}}},
+        {"type": "object", "required": ["type", "placeholder"], "additionalProperties": false, "properties": {"type": {"const": "computed"}, "placeholder": {"$ref": "common.schema.json#/$defs/scalar", "description": "Value until the model computes the variable in the first period"}}}
+      ]
+    },
+    "variable": {
+      "type": "object", "required": ["id", "kind", "owner", "code_name", "symbol", "description", "unit", "nature", "determination", "timing", "initial", "observed", "provenance"], "additionalProperties": false,
+      "properties": {
+        "id": {"$ref": "common.schema.json#/$defs/qualified_name"},
+        "kind": {"enum": ["variable", "parameter"]},
+        "owner": {"$ref": "common.schema.json#/$defs/name", "description": "Agent id, agent group, market id, or 'model' for a value common to the economy"},
+        "code_name": {"$ref": "common.schema.json#/$defs/name", "description": "Attribute name in the code and var_name in scenarios.json"},
+        "symbol": {"type": "string", "description": "LaTeX"},
+        "aliases": {"type": "array", "items": {"type": "string"}, "description": "Other symbols the document uses for the same quantity"},
+        "description": {"type": "string"},
+        "unit": {"type": "string", "description": "money, goods, workers, money/worker, 1 (pure number), 1/period, ..."},
+        "nature": {"enum": ["stock", "flow", "price", "rate", "ratio", "count", "state"]},
+        "determination": {"enum": ["endogenous", "exogenous"]},
+        "determined_by": {"$ref": "common.schema.json#/$defs/name", "description": "Market or payment that determines the variable, when no equation does"},
+        "timing": {"enum": ["constant", "start_of_period", "during_period", "end_of_period"]},
+        "initial": {"$ref": "#/$defs/value_source"},
+        "history": {"type": "integer", "minimum": 0, "description": "Past values the model must keep"},
+        "bounds": {"type": "object", "additionalProperties": false, "properties": {"min": {"type": "number"}, "max": {"type": "number"}, "exclusive_min": {"type": "number"}, "exclusive_max": {"type": "number"}}},
+        "observed": {"type": "boolean"},
+        "balance_sheet": {
+          "type": "object", "required": ["instrument", "side"], "additionalProperties": false,
+          "description": "Account of a stock. Without it, a stock named like an instrument is its holder's asset, and <instrument>_liability the issuer's liability",
+          "properties": {
+            "instrument": {"$ref": "common.schema.json#/$defs/name"},
+            "side": {"enum": ["asset", "liability"]},
+            "unit_value": {"$ref": "common.schema.json#/$defs/qualified_name", "description": "Value of one unit of a real asset"}
+          }
+        },
+        "calibration_class": {"enum": ["pre_steady_state", "derived", "free"]},
+        "value_reference": {"type": "string", "description": "Where the number comes from: table, article, data series"},
+        "provenance": {"$ref": "common.schema.json#/$defs/provenance"}
+      },
+      "allOf": [{"if": {"properties": {"kind": {"const": "parameter"}}}, "then": {"required": ["calibration_class"]}}]
+    },
+    "equation_input": {
+      "type": "object", "required": ["name"], "additionalProperties": false,
+      "properties": {
+        "name": {"$ref": "common.schema.json#/$defs/name", "description": "Argument name used in the expressions and in the code"},
+        "variable": {"$ref": "common.schema.json#/$defs/qualified_name"},
+        "lag": {"type": "integer", "minimum": 0, "default": 0, "description": "0: this period, 1: previous period"},
+        "window": {"type": "integer", "minimum": 1, "description": "Number of consecutive periods summed or averaged, starting at the lag"},
+        "over": {"type": "string", "description": "Set over which the input is aggregated, e.g. loans of the firm"},
+        "aggregate": {"enum": ["none", "sum", "mean", "count"], "default": "none"},
+        "random_draw": {"type": "object", "required": ["family", "parameters"], "additionalProperties": false,
+          "properties": {"family": {"enum": ["folded_normal", "normal", "uniform", "bernoulli"]}, "parameters": {"type": "object", "additionalProperties": {"type": ["number", "string"]}}}}
+      },
+      "oneOf": [{"required": ["variable"]}, {"required": ["random_draw"]}]
+    },
+    "equation": {
+      "type": "object", "required": ["id", "name", "kind", "owner", "latex", "inputs", "output", "cases", "examples", "provenance"], "additionalProperties": false,
+      "properties": {
+        "id": {"$ref": "common.schema.json#/$defs/qualified_name"},
+        "name": {"type": "string"},
+        "kind": {"enum": ["behavioral", "expectation", "accounting_identity", "definition", "steady_state"]},
+        "owner": {"$ref": "common.schema.json#/$defs/name"},
+        "latex": {"type": "string", "description": "The equation in force"},
+        "source_latex": {"type": "string", "description": "The equation as printed in the document, when it differs"},
+        "inputs": {"type": "array", "items": {"$ref": "#/$defs/equation_input"}},
+        "output": {"type": "object", "required": ["variable"], "additionalProperties": false, "properties": {"variable": {"$ref": "common.schema.json#/$defs/qualified_name"}, "lag": {"const": 0}}},
+        "cases": {
+          "type": "array", "minItems": 1, "description": "First case whose condition holds. The last case has no condition, so that every input has a result.",
+          "items": {"type": "object", "required": ["expression"], "additionalProperties": false,
+            "properties": {"when": {"type": "string"}, "expression": {"type": "string", "description": "Arithmetic on the input names: + - * / ** ( ) min max abs exp log sqrt ceil floor. Parsed, never evaluated with eval."}, "reason": {"type": "string"}}}
+        },
+        "examples": {
+          "type": "array", "description": "Hand-computed values, used as unit tests",
+          "items": {"type": "object", "required": ["inputs", "expected"], "additionalProperties": false,
+            "properties": {"inputs": {"type": "object"}, "expected": {"type": ["number", "boolean"]}, "note": {"type": "string"}}}
+        },
+        "notes": {"type": "string"},
+        "provenance": {"$ref": "common.schema.json#/$defs/provenance"}
+      }
+    },
+    "market": {
+      "type": "object", "required": ["id", "class_name", "space_name", "good", "demand_side", "supply_side", "matching", "price_rule", "settlement", "provenance"], "additionalProperties": false,
+      "properties": {
+        "id": {"$ref": "common.schema.json#/$defs/name"},
+        "class_name": {"$ref": "common.schema.json#/$defs/class_name", "description": "space_type in model.json"},
+        "space_name": {"type": "string", "pattern": "^[A-Z][A-Za-z0-9_]*$"},
+        "good": {"type": "string"},
+        "demand_side": {"type": "array", "minItems": 1, "items": {"$ref": "common.schema.json#/$defs/name"}},
+        "supply_side": {"type": "array", "minItems": 1, "items": {"$ref": "common.schema.json#/$defs/name"}},
+        "matching": {
+          "type": "object", "required": ["rule"], "additionalProperties": false,
+          "properties": {
+            "rule": {"enum": ["random", "partner_switching", "best_price"]},
+            "partners_observed": {"oneOf": [{"type": "integer", "minimum": 1}, {"$ref": "common.schema.json#/$defs/qualified_name"}]},
+            "intensity_of_choice": {"$ref": "common.schema.json#/$defs/qualified_name"},
+            "switching_equation": {"$ref": "common.schema.json#/$defs/qualified_name"},
+            "better_offer": {"enum": ["lower", "higher"], "description": "lower for a price paid by the demand side, higher for a rate received"},
+            "keeps_partner": {"type": "boolean"}
+          },
+          "allOf": [{"if": {"properties": {"rule": {"const": "partner_switching"}}}, "then": {"required": ["partners_observed", "intensity_of_choice", "switching_equation", "better_offer"]}}]
+        },
+        "rationing": {"type": "object", "required": ["demand_order", "residual_demand"], "additionalProperties": false,
+          "properties": {"demand_order": {"enum": ["random", "listed"]}, "residual_demand": {"enum": ["try_observed_partners", "unsatisfied"]}, "budget_limited": {"type": "boolean"}}},
+        "price_rule": {"enum": ["posted_by_supplier", "posted_by_demander", "average_of_both"]},
+        "settlement": {"type": "array", "minItems": 1, "items": {"$ref": "common.schema.json#/$defs/name"}, "description": "Transactions made by each trade"},
+        "provenance": {"$ref": "common.schema.json#/$defs/provenance"}
+      }
+    },
+    "transaction": {
+      "type": "object", "required": ["id", "label", "payer", "receiver", "amount", "instrument", "flow_row", "effects", "provenance"], "additionalProperties": false,
+      "properties": {
+        "id": {"$ref": "common.schema.json#/$defs/name"}, "label": {"type": "string"},
+        "payer": {"type": "array", "minItems": 1, "items": {"$ref": "common.schema.json#/$defs/name"}},
+        "receiver": {"type": "array", "minItems": 1, "items": {"$ref": "common.schema.json#/$defs/name"}},
+        "amount": {"type": "string", "description": "Equation id or variable id; 'price * quantity' for a payment made by each trade of a market"},
+        "instrument": {"$ref": "common.schema.json#/$defs/name", "description": "Means of payment"},
+        "flow_row": {"$ref": "common.schema.json#/$defs/name", "description": "Row of the transaction flow matrix"},
+        "payer_account": {"enum": ["current", "capital"]}, "receiver_account": {"enum": ["current", "capital"]},
+        "effects": {
+          "type": "array", "minItems": 2, "description": "Every change in a balance sheet. Assets up and liabilities up have sign +1.",
+          "items": {"type": "object", "required": ["party", "instrument", "side", "sign"], "additionalProperties": false,
+            "properties": {"party": {"enum": ["payer", "receiver", "payer_bank", "receiver_bank", "central_bank"]}, "instrument": {"$ref": "common.schema.json#/$defs/name"}, "side": {"enum": ["asset", "liability"]}, "sign": {"enum": [1, -1]}, "only_if": {"enum": ["different_banks", "same_bank"]}}}
+        },
+        "if_insufficient_funds": {"enum": ["pay_available", "default", "refuse", "overdraft"]},
+        "provenance": {"$ref": "common.schema.json#/$defs/provenance"}
+      }
+    },
+    "issue": {
+      "type": "object", "required": ["id", "category", "blocking", "status", "question", "items", "options"], "additionalProperties": false,
+      "properties": {
+        "id": {"$ref": "common.schema.json#/$defs/name"},
+        "category": {"enum": ["contradiction", "missing", "undefined_symbol", "timing", "accounting", "unit", "symbol_clash", "source_difference", "low_confidence", "deviation"]},
+        "blocking": {"type": "boolean"},
+        "status": {"enum": ["open", "decided", "dismissed"]},
+        "question": {"type": "string", "description": "In economic terms, answerable without reading code"},
+        "evidence": {"type": "string"},
+        "items": {"type": "array", "items": {"type": "string"}},
+        "options": {"type": "array", "minItems": 1, "items": {"type": "object", "required": ["id", "label"], "additionalProperties": false,
+          "properties": {"id": {"$ref": "common.schema.json#/$defs/name"}, "label": {"type": "string"}, "consequence": {"type": "string"}, "latex": {"type": "string"}, "recommended": {"type": "boolean"}}}},
+        "decision": {"type": "object", "required": ["option", "decided_by", "decided_at"], "additionalProperties": false,
+          "properties": {"option": {"type": "string", "description": "Option id, or 'other'"}, "text": {"type": "string"}, "decided_by": {"type": "string"}, "decided_at": {"$ref": "common.schema.json#/$defs/timestamp"}}}
+      },
+      "allOf": [{"if": {"properties": {"status": {"enum": ["decided", "dismissed"]}}}, "then": {"required": ["decision"]}}]
+    }
+  }
+}

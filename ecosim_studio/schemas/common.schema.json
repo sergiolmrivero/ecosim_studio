@@ -1,0 +1,99 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ecosimstudio.local/schemas/common.schema.json",
+  "title": "Definitions shared by the EcoSimStudio schemas",
+  "$defs": {
+    "name": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"},
+    "qualified_name": {"type": "string", "pattern": "^[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*$", "description": "<owner id>.<item id>"},
+    "class_name": {"type": "string", "pattern": "^[A-Z][A-Za-z0-9_]*$"},
+    "hash": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+    "timestamp": {"type": "string", "format": "date-time"},
+    "stage": {"enum": ["intake", "formalize", "check", "approve", "generate_config", "generate_code", "calibrate", "verify", "run_analyse"]},
+    "role": {"enum": ["document-reader", "model-reviewer", "code-generator", "verifier", "calibrator"]},
+    "document_format": {"enum": ["latex", "pdf", "docx", "odt"]},
+    "confidence": {"enum": ["high", "medium", "low"]},
+    "location": {
+      "type": "object",
+      "description": "Place of an item in a document. LaTeX (and converted Word/ODT) items need file and line; PDF items need page.",
+      "properties": {
+        "document": {"type": "string", "description": "Path relative to the project, e.g. docs/source/model.tex"},
+        "format": {"$ref": "#/$defs/document_format"},
+        "file": {"type": "string", "description": "File that holds the item, when the document includes others"},
+        "line_start": {"type": "integer", "minimum": 1},
+        "line_end": {"type": "integer", "minimum": 1},
+        "label": {"type": "string"},
+        "page": {"type": "integer", "minimum": 1, "description": "Page of the PDF file, counted from 1"},
+        "equation_number": {"type": ["string", "null"], "description": "Printed number; null when the equation is not numbered"},
+        "section": {"type": "string"},
+        "anchor_text": {"type": "string", "description": "Words just before the item, to find an item without number or label"}
+      },
+      "required": ["document", "format"],
+      "allOf": [
+        {"if": {"properties": {"format": {"const": "pdf"}}}, "then": {"required": ["page"]}, "else": {"required": ["file", "line_start"]}}
+      ],
+      "additionalProperties": false
+    },
+    "provenance": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "enum": ["read", "inferred", "confirmed", "decided"],
+          "description": "read: found in the document. inferred: supplied by Claude, not in the document. confirmed: the user accepted it. decided: the user settled an issue about it."
+        },
+        "confidence": {"$ref": "#/$defs/confidence"},
+        "locations": {"type": "array", "items": {"$ref": "#/$defs/location"}},
+        "issue": {"$ref": "#/$defs/name", "description": "Issue whose decision fixed this item"},
+        "note": {"type": "string"}
+      },
+      "required": ["status", "confidence"],
+      "allOf": [
+        {"if": {"properties": {"status": {"const": "read"}}}, "then": {"required": ["locations"], "properties": {"locations": {"minItems": 1}}}},
+        {"if": {"properties": {"status": {"const": "inferred"}}}, "then": {"required": ["note"]}},
+        {"if": {"properties": {"status": {"const": "decided"}}}, "then": {"required": ["issue"]}}
+      ],
+      "additionalProperties": false
+    },
+    "distribution": {
+      "type": "object",
+      "description": "Same form as var_dist in scenarios.json; names and parameters are those of ABMEcoSim.probDistributions 0.3.0. Expression strings are not allowed.",
+      "properties": {
+        "distribution": {"enum": ["normal", "uniform", "lognormal", "exponential", "beta", "gamma", "triangular", "bernoulli", "binomial", "poisson", "randint", "choice", "multinomial"]},
+        "parameters": {"type": "object"}
+      },
+      "required": ["distribution", "parameters"],
+      "allOf": [
+        {"if": {"properties": {"distribution": {"const": "normal"}}}, "then": {"properties": {"parameters": {"required": ["loc", "scale"], "properties": {"loc": {"type": "number"}, "scale": {"type": "number", "minimum": 0}}, "additionalProperties": false}}}},
+        {"if": {"properties": {"distribution": {"const": "lognormal"}}}, "then": {"properties": {"parameters": {"required": ["mean", "sigma"], "properties": {"mean": {"type": "number"}, "sigma": {"type": "number", "minimum": 0}}, "additionalProperties": false}}}},
+        {"if": {"properties": {"distribution": {"const": "uniform"}}}, "then": {"properties": {"parameters": {"required": ["low", "high"], "properties": {"low": {"type": "number"}, "high": {"type": "number"}}, "additionalProperties": false}}}},
+        {"if": {"properties": {"distribution": {"const": "bernoulli"}}}, "then": {"properties": {"parameters": {"required": ["p"], "properties": {"p": {"type": "number", "minimum": 0, "maximum": 1}}, "additionalProperties": false}}}},
+        {"if": {"properties": {"distribution": {"const": "exponential"}}}, "then": {"properties": {"parameters": {"required": ["scale"]}}}},
+        {"if": {"properties": {"distribution": {"const": "beta"}}}, "then": {"properties": {"parameters": {"required": ["a", "b"]}}}},
+        {"if": {"properties": {"distribution": {"const": "gamma"}}}, "then": {"properties": {"parameters": {"required": ["shape"]}}}},
+        {"if": {"properties": {"distribution": {"const": "triangular"}}}, "then": {"properties": {"parameters": {"required": ["left", "mode", "right"]}}}},
+        {"if": {"properties": {"distribution": {"const": "binomial"}}}, "then": {"properties": {"parameters": {"required": ["n", "p"]}}}},
+        {"if": {"properties": {"distribution": {"const": "poisson"}}}, "then": {"properties": {"parameters": {"required": ["lam"]}}}},
+        {"if": {"properties": {"distribution": {"const": "randint"}}}, "then": {"properties": {"parameters": {"required": ["low"]}}}},
+        {"if": {"properties": {"distribution": {"const": "choice"}}}, "then": {"properties": {"parameters": {"required": ["a"]}}}},
+        {"if": {"properties": {"distribution": {"const": "multinomial"}}}, "then": {"properties": {"parameters": {"required": ["n", "pvals"]}}}}
+      ],
+      "additionalProperties": false
+    },
+    "scalar": {"type": ["number", "boolean", "string"]},
+    "economic_message": {
+      "type": "object",
+      "description": "One finding, written for an economist.",
+      "properties": {
+        "code": {"type": "string", "pattern": "^[A-Z]{2,4}-[0-9]{2,3}$"},
+        "severity": {"enum": ["blocking", "warning", "info"]},
+        "message": {"type": "string", "description": "What is wrong, in economic terms"},
+        "items": {"type": "array", "items": {"type": "string"}, "description": "Ids of the equations, transactions, variables or markets involved"},
+        "period": {"type": "integer", "minimum": 0},
+        "measured": {"type": ["number", "null"]},
+        "threshold": {"type": ["number", "null"]},
+        "technical": {"type": "string", "description": "File, line and raw error, shown on request"}
+      },
+      "required": ["code", "severity", "message", "items"],
+      "additionalProperties": false
+    }
+  }
+}

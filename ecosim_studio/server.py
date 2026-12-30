@@ -6,18 +6,23 @@ workspace and starts simulations, so it is meant for local use.
 import json
 import mimetypes
 import re
+import secrets
 import traceback
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import __version__, codegen, migrate
+from . import __version__, codegen, migrate, workflow, workflow_routes
+from .project import ProjectError, is_spec_project
 from .projects import DISTRIBUTIONS, StudioError, Workspace, convert_var_dists, test_distribution
 from .results import Executions
 
 STATIC = Path(__file__).resolve().parent / 'static'
 ROUTES = []
+MAX_BODY = 101 * 1024 * 1024
+FROM_SPECIFICATION = ('This project comes from a specification, which is the only source of its model. '
+                      'Change it on the Specification tab')
 
 
 def route(method, pattern):
@@ -33,6 +38,8 @@ class Studio:
     def __init__(self, workspace_dir):
         self.workspace = Workspace(workspace_dir)
         self.executions = Executions(self.workspace)
+        self.jobs = workflow_routes.Jobs()
+        self.token = secrets.token_urlsafe(24)  # known only to the page of this server
 
 
 # ----------------------------------------------------------------------
@@ -73,6 +80,9 @@ def delete_project(studio, q, body, project):
     """
     if studio.executions.running(project):
         raise StudioError('Cancel the running executions of this project before deleting it')
+    folder = next((p['path'] for p in studio.workspace.list_projects() if p['name'] == project), None)
+    if folder and workflow.lock_of(folder):
+        raise StudioError('Wait until the current work in this project has ended, or cancel it')
     result = studio.workspace.delete_project(project)
     if body.get('executions', True):
         studio.workspace.delete_executions(project)
@@ -139,7 +149,7 @@ def read_model(studio, q, body, project):
 
 @route('PUT', '/api/projects/<project>/model')
 def save_model(studio, q, body, project):
-    p = studio.workspace.project(project)
+    p = _editable(studio, project)
     path = p.save_model(body.get('file'), body.get('data'))
     return {'saved': path, **p.read_model(body.get('file'))}
 
@@ -151,7 +161,7 @@ def read_scenarios(studio, q, body, project):
 
 @route('PUT', '/api/projects/<project>/scenarios')
 def save_scenarios(studio, q, body, project):
-    p = studio.workspace.project(project)
+    p = _editable(studio, project)
     path = p.save_scenarios(body.get('file'), body.get('data'))
     return {'saved': path, **p.read_scenarios(body.get('file'))}
 
@@ -175,6 +185,13 @@ def distribution_convert(studio, q, body):
 # code
 # ----------------------------------------------------------------------
 
+def _editable(studio, project):
+    p = studio.workspace.project(project)
+    if is_spec_project(p.path):
+        raise StudioError(FROM_SPECIFICATION)
+    return p
+
+
 def _generated(studio, project, body):
     p = studio.workspace.project(project)
     model = p.read_model(body.get('model_file', 'model.json'))['data']
@@ -192,6 +209,7 @@ def codegen_preview(studio, q, body, project):
 
 @route('POST', '/api/projects/<project>/codegen/write')
 def codegen_write(studio, q, body, project):
+    _editable(studio, project)
     p, files = _generated(studio, project, body)
     selected = body.get('paths')
     if selected:
@@ -205,6 +223,8 @@ def codegen_write(studio, q, body, project):
 @route('POST', '/api/projects/<project>/codegen/changes')
 def codegen_changes(studio, q, body, project):
     """Files of agents/ and spaces/ that the saved model/scenarios would change."""
+    if is_spec_project(studio.workspace.project_path(project)):
+        return {'files': []}
     p, files = _generated(studio, project, body)
     return {'files': codegen.pending_changes(p.path, files)}
 
@@ -212,6 +232,7 @@ def codegen_changes(studio, q, body, project):
 @route('POST', '/api/projects/<project>/codegen/sync')
 def codegen_sync(studio, q, body, project):
     """Rewrite the files the user accepted; remember the ones kept."""
+    _editable(studio, project)
     p, files = _generated(studio, project, body)
     try:
         return codegen.sync(p.path, files, body.get('rewrite') or [], body.get('keep') or [])
@@ -239,9 +260,14 @@ def start_execution(studio, q, body, project):
     problem = migrate.run_problem(p.path)
     if problem:
         raise StudioError(problem)
+    options = None
+    if is_spec_project(p.path):  # generated code: checked, permitted and limited
+        from .tools import MEMORY_GB, Toolbox
+        Toolbox(p.path).run_obstacles()
+        options = {'memory_limit': MEMORY_GB}
     exec_id = studio.executions.start(p, body.get('model_file', 'model.json'),
                                       body.get('scenarios_file', 'scenarios.json'),
-                                      seed, body.get('label', ''))
+                                      seed, body.get('label', ''), options)
     return studio.executions.status(project, exec_id)
 
 
@@ -301,6 +327,9 @@ def execution_csv(studio, q, body, project, exec_id):
     return ('text/csv; charset=utf-8', text.encode('utf-8'), name)
 
 
+workflow_routes.register(route)
+
+
 # ----------------------------------------------------------------------
 # HTTP handler
 # ----------------------------------------------------------------------
@@ -335,7 +364,26 @@ def make_handler(studio):
             ctype = mimetypes.guess_type(target.name)[0] or 'application/octet-stream'
             if ctype.startswith('text/') or ctype in ('application/javascript',):
                 ctype += '; charset=utf-8'
-            self._send(200, ctype, target.read_bytes())
+            data = target.read_bytes()
+            if target.name == 'index.html':
+                data = data.replace(b'{{token}}', studio.token.encode())
+            self._send(200, ctype, data)
+
+        def _stream(self, texts):
+            """Server-Sent Events; a new connection names the last event it has."""
+            last = self.headers.get('Last-Event-ID') or ''
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/event-stream; charset=utf-8')
+            self.send_header('Cache-Control', 'no-store')
+            self.send_header('Connection', 'close')
+            self.end_headers()
+            self.close_connection = True
+            try:
+                for text in texts(int(last) if last.isdigit() else 0):
+                    self.wfile.write(text.encode('utf-8'))
+                    self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError):
+                pass  # the page was closed; the job goes on
 
         def _dispatch(self, method):
             url = urlparse(self.path)
@@ -350,7 +398,13 @@ def make_handler(studio):
                 # only the studio page itself may change files or start runs
                 return self._json(403, {'error': 'Origin not allowed'})
             length = int(self.headers.get('Content-Length') or 0)
-            if length:
+            if length > MAX_BODY:
+                self.close_connection = True
+                return self._json(413, {'error': 'The file is larger than 100 MB'})
+            raw = method == 'POST' and url.path.endswith('/documents')
+            if raw:
+                body = self.rfile.read(length)
+            elif length:
                 try:
                     body = json.loads(self.rfile.read(length).decode('utf-8'))
                 except (UnicodeDecodeError, json.JSONDecodeError):
@@ -358,14 +412,22 @@ def make_handler(studio):
             for route_method, regex, func in ROUTES:
                 match = regex.match(url.path)
                 if match and route_method == method:
+                    if func.__module__ == workflow_routes.__name__ and not secrets.compare_digest(
+                            self.headers.get('X-Studio-Token') or query.get('token', ''), studio.token):
+                        return self._json(403, {'error': 'Reload the page of EcoSimStudio'})
                     try:
                         params = {k: unquote(v) for k, v in match.groupdict().items()}
                         result = func(studio, query, body, **params)
                     except StudioError as error:
                         return self._json(400, {'error': str(error)})
+                    except ProjectError as error:
+                        return self._json(workflow_routes.HTTP.get(error.code, 400), {
+                            'error': str(error), 'code': error.code, 'findings': error.findings})
                     except Exception as error:
                         traceback.print_exc()
                         return self._json(500, {'error': f'{type(error).__name__}: {error}'})
+                    if isinstance(result, tuple) and result[0] == 'stream':
+                        return self._stream(result[1])
                     if isinstance(result, tuple):
                         return self._send(200, result[0], result[1], result[2])
                     return self._json(200, result)
@@ -399,5 +461,6 @@ def serve(workspace_dir, host='127.0.0.1', port=8765):
     except KeyboardInterrupt:
         pass
     finally:
+        studio.jobs.stop_all()
         httpd.server_close()
     return studio

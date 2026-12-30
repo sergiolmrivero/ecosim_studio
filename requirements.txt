@@ -1,6 +1,7 @@
 # EcoSimStudio usa só a biblioteca padrão, mais as dependências do ABMEcoSim.
 # Para desenvolvimento: pip install -e .   (instala estas dependências e o comando ecosim-studio)
 ABMEcoSim>=0.3.0,<0.4
+jsonschema>=4.26,<5
 numpy
 pandas
 pyarrow

@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ecosimstudio.local/schemas/handoff.schema.json",
+  "title": "Handover written by a Claude agent at the end of a job",
+  "type": "object",
+  "required": ["schema_version", "job", "stage", "role", "attempt", "result", "summary", "inputs", "outputs", "next"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {"type": "string"},
+    "schema_version": {"const": "1.0"},
+    "job": {"type": "string", "pattern": "^[0-9]{8}_[0-9]{6}_[a-z_]+$"},
+    "stage": {"$ref": "common.schema.json#/$defs/stage"},
+    "role": {"$ref": "common.schema.json#/$defs/role"},
+    "attempt": {"type": "integer", "minimum": 1, "maximum": 3},
+    "result": {"enum": ["done", "needs_user", "failed"]},
+    "summary": {"type": "string", "description": "Two or three sentences for the economist"},
+    "inputs": {"type": "object", "additionalProperties": {"$ref": "common.schema.json#/$defs/hash"}},
+    "outputs": {"type": "array", "items": {"type": "object", "required": ["path", "sha256"], "additionalProperties": false, "properties": {"path": {"type": "string"}, "sha256": {"$ref": "common.schema.json#/$defs/hash"}, "items": {"type": "array", "items": {"type": "string"}}}}},
+    "completed_items": {"type": "array", "items": {"type": "string"}},
+    "remaining_items": {"type": "array", "items": {"type": "string"}, "description": "Where a new job resumes"},
+    "findings": {"type": "array", "items": {"$ref": "common.schema.json#/$defs/economic_message"}},
+    "issues_raised": {"type": "array", "items": {"$ref": "common.schema.json#/$defs/name"}},
+    "next": {"type": "object", "required": ["to"], "additionalProperties": false, "properties": {"to": {"enum": ["user", "document-reader", "model-reviewer", "code-generator", "verifier", "calibrator", "none"]}, "request": {"type": "string"}}}
+  },
+  "allOf": [
+    {"if": {"properties": {"result": {"const": "needs_user"}}}, "then": {"properties": {"next": {"properties": {"to": {"const": "user"}}}}}},
+    {"if": {"properties": {"result": {"const": "failed"}}}, "then": {"required": ["findings"], "properties": {"findings": {"minItems": 1}}}}
+  ]
+}

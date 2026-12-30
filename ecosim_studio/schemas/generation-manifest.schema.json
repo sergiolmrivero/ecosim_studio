@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ecosimstudio.local/schemas/generation-manifest.schema.json",
+  "title": "What was generated from what (.ecosimstudio/manifest.json)",
+  "type": "object",
+  "required": ["schema_version", "spec_hash", "files"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {"type": "string"},
+    "schema_version": {"const": "1.0"},
+    "spec_hash": {"$ref": "common.schema.json#/$defs/hash"},
+    "files": {
+      "type": "array",
+      "items": {
+        "type": "object", "required": ["path", "written_by", "written", "units"], "additionalProperties": false,
+        "properties": {
+          "path": {"type": "string"},
+          "written_by": {"enum": ["template", "code-generator", "verifier", "calibrator", "user"]},
+          "generated": {"$ref": "common.schema.json#/$defs/hash", "description": "Generation last offered to the user"},
+          "written": {"$ref": "common.schema.json#/$defs/hash", "description": "Content last written; a different hash on disk means a manual edit"},
+          "base_copy": {"type": "string", "description": "Copy of the content last written, the base of the three-way comparison"},
+          "units": {
+            "type": "array", "description": "Functions, methods or JSON entries",
+            "items": {"type": "object", "required": ["name", "spec_items", "depends_on"], "additionalProperties": false,
+              "properties": {"name": {"type": "string", "description": "e.g. HouseholdEquations.reservation_wage"}, "spec_items": {"type": "array", "items": {"type": "string"}},
+                "depends_on": {"type": "object", "additionalProperties": {"$ref": "common.schema.json#/$defs/hash"}, "description": "Hash of each specification item used. A function that implements an item stores the hash of its full content; a function that only calls it stores the hash of its interface (names, inputs, output)."},
+                "written": {"$ref": "common.schema.json#/$defs/hash"}, "edited_by_user": {"type": "boolean"}}}
+          }
+        }
+      }
+    }
+  }
+}

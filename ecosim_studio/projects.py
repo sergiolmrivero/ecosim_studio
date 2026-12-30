@@ -39,6 +39,8 @@ import numpy as np
 
 from ABMEcoSim import normalize_model_defs, normalize_scenarios_defs, probDistributions
 
+from .project import is_spec_project
+
 NAME_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$')
 JSON_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}\.json$')
 # one folder or file name of a relative path: no separators, control chars or leading dot
@@ -204,6 +206,12 @@ class Workspace:
 
     def executions_of(self, project_name):
         folder = self.executions_dir / check_name(project_name, 'Projeto')
+        try:
+            path = self.project_path(project_name)
+        except StudioError:
+            path = None
+        if path and is_spec_project(path):  # shared with Claude Code
+            folder = Path(path) / 'runs' / 'executions'
         folder.mkdir(parents=True, exist_ok=True)
         return folder
 
@@ -268,7 +276,7 @@ def is_project(path):
     path = Path(path)
     if not path.is_dir():
         return False
-    if (path / 'models').is_dir() and (path / 'scenarios').is_dir():
+    if (path / 'models').is_dir() and (path / 'scenarios').is_dir() or is_spec_project(path):
         return True
     found = scan_definitions(path)
     return bool(found['models']) and bool(found['scenarios'])
@@ -413,7 +421,8 @@ class Project:
         found = scan_definitions(self.path)
         return {'name': self.name, 'path': str(self.path),
                 'models': found['models'], 'scenarios': found['scenarios'],
-                'default_dirs': dict(DEFAULT_DIRS), 'code': self.list_code()}
+                'default_dirs': dict(DEFAULT_DIRS), 'code': self.list_code(),
+                'from_document': is_spec_project(self.path)}
 
     def list_json(self, kind):
         """Relative paths of the model ('models') or scenario ('scenarios') files."""
@@ -454,7 +463,8 @@ class Project:
 
     def list_code(self):
         files = []
-        for sub in ('agents', 'spaces', 'skeleton'):
+        more = ('utils', 'tests') if is_spec_project(self.path) else ()
+        for sub in ('agents', 'spaces', 'skeleton', *more):
             folder = self.path / sub
             if folder.is_dir():
                 files += sorted(str(p.relative_to(self.path)) for p in folder.rglob('*.py')
