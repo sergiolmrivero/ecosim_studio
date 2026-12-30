@@ -159,6 +159,8 @@ class ClaudeSDKClient:
                                          for d in found['documents']]
         if found['documents'][0]['format'] == 'pdf' and 'lines' not in FLAGS:
             self.on_pages(data, found['documents'][0]['path'])
+        elif found['documents'][0]['format'] in ('docx', 'odt', 'markdown'):
+            self.in_text(data, found['documents'][0])
         if found['differences'] and ('unasked' not in FLAGS or job['findings']):
             found['differences'][0]['issue'] = 'inventories_sign'
             data['issues'].append({
@@ -178,6 +180,16 @@ class ClaudeSDKClient:
         if isinstance(value, dict) and any(p['format'] != 'pdf' for p in value.get('locations', [])):
             value['locations'] = [{'document': path, 'format': 'pdf', 'page': 1,
                                    'anchor_text': 'recorded'}]
+
+    def in_text(self, value, entry):
+        """The same for Markdown and a converted document."""
+        for v in value.values() if isinstance(value, dict) else value:
+            if isinstance(v, (dict, list)):
+                self.in_text(v, entry)
+        if isinstance(value, dict) and any(p['format'] == 'latex' for p in value.get('locations', [])):
+            value['locations'] = [{'document': entry['path'], 'format': entry['format'], 'line_start': 1,
+                                   'file': entry['path'] if entry['format'] == 'markdown' else
+                                   'docs/extraction/converted/document.tex'}]
 
     def specification(self):
         data = small.read_spec('read')

@@ -157,7 +157,14 @@ def _plain(error):
 # approvals of the user, other than that of the specification
 # ----------------------------------------------------------------------
 
+REMOVED = f'{STATE}/removed_files.json'  # files of the document that the user does not want to use
 APPROVALS = f'{STATE}/approvals.json'
+
+
+def removed(root):
+    """{path: was it without use} of the files that the user has removed; they are still on the disk."""
+    known = read_json(Path(root) / REMOVED) or {}
+    return {p: unused for p, unused in known.items() if (Path(root) / p).is_file()}
 
 
 def approved(root, action, content):

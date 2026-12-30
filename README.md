@@ -21,11 +21,15 @@ A local web application for [ABMEcoSim](https://pypi.org/project/ABMEcoSim/) mod
    - mean, sum or another statistic across agents;
    - space variables;
    - distribution across agents in one period (histogram, Gini, largest share);
-   - aggregated or raw CSV.
+   - aggregated or raw CSV;
+   - *Compare all scenarios*: one line per scenario, and a table of the differences with a 95% interval.
 
-4. **From a model document**: supply the LaTeX file or the PDF of a macroeconomic model, and let Claude agents
+4. **From a model document**: supply a macroeconomic model as LaTeX, Markdown, PDF, Word or ODT, and let Claude agents
    turn it into a specification that you approve, and then into a verified Python model. See
    [below](#from-a-model-document-to-a-model).
+
+The interface is in English or Portuguese; choose the language at the top right. Names and texts of your
+model stay as you wrote them.
 
 It uses only the Python standard library, plus what ABMEcoSim already requires (numpy, pandas and
 pyarrow) and `jsonschema`. There is no web framework and no build step.
@@ -37,7 +41,8 @@ pip install ecosim-studio             # also installs ABMEcoSim, numpy, pandas a
 pip install "ecosim-studio[claude]"   # optional: with the Claude agents, about 150 MB more
 ```
 
-Requires Python 3.13 or later.
+Requires Python 3.13 or later. To read Word and ODT documents, also install [pandoc](https://pandoc.org),
+version 2.15 or later. It is a separate program that converts documents.
 
 ## Run
 
@@ -66,7 +71,7 @@ python run_studio.py --open      # workspace in ./workspace, next to run_studio.
 
 ## From a model document to a model
 
-Choose **Start from a model document**, find your `.tex` file, a PDF, or a ZIP archive with included files with
+Choose **Start from a model document**, find your `.tex`, `.md`, `.docx`, `.odt` or PDF file, or a ZIP archive with included files, with
 **Browse…** (or drop it on the dialog), and follow the nine steps, which are shown on the tabs *Document*, *Specification* and *Verification*:
 
 | Step | What happens | What you do |
@@ -84,16 +89,23 @@ Choose **Start from a model document**, find your `.tex` file, a PDF, or a ZIP a
 No code is written before you approve the specification, and a later change of an equation withdraws the
 approval of that equation. The accounts of the model must close in every period of every run.
 
-- **Key and cost.** The Claude agents need the environment variable `ANTHROPIC_API_KEY` (or the
-  credentials of a cloud provider), and their use is billed to that account. Work stops when the
+- **Key and cost.** The Claude agents need an API key of Anthropic. EcoSimStudio asks for it when a
+  step needs it; the button **Claude access** changes or removes it. The key is kept in memory until the
+  application stops, and is never saved. To avoid typing it each time, set the environment variable
+  `ANTHROPIC_API_KEY` (or the credentials of a cloud provider) yourself. The use is billed to that account. Work stops when the
   estimated cost reaches your budget; what is finished is kept.
 - **What leaves your computer.** The document and the files of this project are sent to Anthropic. Do not
   use this function for a document that you may not share. Everything else works without Claude.
-- **With Claude Code instead of a key.** `ecosimstudio claude-setup <project>` prepares a project for work
-  in [Claude Code](https://code.claude.com/docs) with your own login. The same program checks the work.
+- **With a Claude plan (Pro, Max) instead of a key.** Choose *With my Claude plan* under **Claude access**. The Claude
+  steps are then done in [Claude Code](https://code.claude.com/docs) with your own login, and count towards the limits of
+  your plan. The dialog prepares the project (like `ecosimstudio claude-setup <project>`) and shows what to type. The
+  same program checks the work, and the results appear in EcoSimStudio.
 - **Correcting.** The tab *Document* shows each item next to the page or the lines it comes from. Correct an
   equation there or on the tab *Specification*: LaTeX text, calculation and examples calculated by hand are
   checked while you type.
+- **Removing files.** *Remove files…* on the tab *Document* leaves out one or more files of the document. They stay on
+  your disk in `docs/source/`, and *Put back* uses them again. The document is read again only if a removed file
+  had been read.
 - **Changing your mind.** After a change, only the functions that depend on it are written again. A function
   that you have edited yourself is never replaced without your decision: the tab *Code* shows the version
   written before, yours and the new one. The tab also shows each equation next to its function and tests.
@@ -105,13 +117,22 @@ approval of that equation. The accounts of the model must close in every period 
   checks that no page and no numbered equation was passed over, but not whether each sign was read
   correctly: compare the items with the page beside them. LaTeX is safer. If you add
   both, LaTeX is used, and you are asked about each difference.
+- **Markdown.** Write the equations in LaTeX: `$$ ... $$`, `\[ ... \]`, environments such as `align`, or a block of
+  code marked `math`. Other code and comments are not read as equations. Put the whole model into one `.md` file;
+  nothing else has to be installed.
+- **Word and ODT.** The program converts the document to LaTeX on your computer and counts its formulas before
+  and after. If some were lost, for example those of the old equation editor, which are only pictures, it says
+  so before Claude reads anything. An old `.doc` file must first be saved as `.docx`.
 - **Markets.** Buyers meet sellers at random, take the best of some observed prices, or stay with their last
   seller and change with a probability that depends on the difference of the prices.
 - **Calibration.** Values are assigned with a source, or solved: the program calculates the steady state from
   the equations that you have approved, with constant prices or steady inflation. You see the result, next to
   the numbers of your document, and accept it before the model uses it.
-- **Limits of this version.** LaTeX and PDF (Word and ODT follow); no parameter sweeps; no credit contracts
-  and no bankruptcy.
+- **Parameter sweeps.** On the tab *Execution* you choose which parameters vary, over which values, and which
+  results are measured. You see the number of runs and the time before you start. The results are a chart
+  and a table by value, and a CSV file with one row per run. If the program has solved the steady state of the
+  model, it solves it again for each value.
+- **Limits of this version.** No credit contracts and no bankruptcy.
 - **Generated code runs on your computer** in a separate process with limits of time and memory. This
   protects against mistakes, not against an attacker. For a document from an unknown source use a virtual
   machine.
@@ -206,12 +227,14 @@ ecosim_studio/
 │   ├── codegen.py         generation of the agents/ and spaces/ skeletons
 │   ├── codegen_templates.json  text of the skeletons (code lines, comments, messages)
 │   ├── migrate.py         conversion of projects written for EcoSimpy
-│   ├── documents.py, pdf.py  model documents: files, equations, page images
+│   ├── documents.py, markdown.py, pdf.py, word.py  model documents: files, equations, page images, conversion
+│   ├── calibration/       values, steady state and parameter sweeps
 │   ├── workflow.py        the nine stages from a document to a model
 │   ├── revision.py, corrections.py, values.py  changes: edited functions, equations, values
 │   ├── runner.py          runs one simulation in a subprocess
 │   ├── results.py         executions (start, status, cancel) and dashboard data
-│   └── static/            pages in plain JavaScript; vendor/katex draws the equations (MIT license)
+│   └── static/            pages in plain JavaScript; i18n/ holds the translations;
+│                          vendor/katex draws the equations (MIT license)
 ├── tests/                 python -m unittest discover -s tests -v
 └── workspace/             created on first run
     ├── projects/<name>/   projects copied or created here
@@ -281,6 +304,11 @@ notebook, an execution:
   would produce invalid Python is refused with the file and line, so broken code is never written.
 - **Dashboard**: agent series are aggregated by scenario, run and period before the mean across
   runs, as in the notebook. The table under each chart shows the same values without hovering.
+- **Comparison of scenarios**: replicas with the same number draw the same random numbers in all scenarios,
+  so they are compared in pairs. A difference is called clear when its 95% interval does not contain zero.
+  With many variables, about one in twenty looks clear by chance.
+- **Another language**: copy `ecosim_studio/static/i18n/pt-BR.js`, translate the texts and add the language to
+  `NAMES` in `i18n.js`. `tests/test_language.py` lists what is missing.
 
 ## Publishing a new version to PyPI
 

@@ -176,7 +176,9 @@ class WholeWorkflow(DocumentCase):
             series.append({f.name.split('_obs')[0]: pandas.read_parquet(f) for f in files})
         self.assertEqual(series[0].keys(), series[1].keys())
         for name, table in series[0].items():
-            pandas.testing.assert_frame_equal(table, series[1][name], check_exact=True)
+            # 'time' is the clock time of the run, not a result
+            pandas.testing.assert_frame_equal(*(x.drop(columns='time', errors='ignore') for x in (table, series[1][name])),
+                                              check_exact=True)
 
 
 @NEEDED

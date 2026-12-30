@@ -33,6 +33,11 @@ KEYS = ['scenario', 'run', 'step']
 ALL_SPACES = '__spaces__'
 STATS = ('mean', 'sum', 'median', 'std', 'min', 'max')
 PROGRESS_RE = re.compile(r'Scenario: (\S+) Run nr\.: (\d+):\s+(\d+)%')
+ROUNDING = 1e-9  # differences below this share of the value (or of 1) are errors of rounding
+# 97.5% points of the t distribution for 1 to 30 degrees of freedom
+T_VALUES = (12.706, 4.303, 3.182, 2.776, 2.571, 2.447, 2.365, 2.306, 2.262, 2.228, 2.201, 2.179, 2.160,
+            2.145, 2.131, 2.120, 2.110, 2.101, 2.093, 2.086, 2.080, 2.074, 2.069, 2.064, 2.060, 2.056,
+            2.052, 2.048, 2.045, 2.042)
 APP_DIR = Path(__file__).resolve().parent.parent
 
 
@@ -156,7 +161,7 @@ class Executions:
             (project_name, exec_id) not in self.started and _is_running(status))
         if status.get('state') in ('starting', 'running') and not alive:
             status.update(state='error', error=status.get('error')
-                          or 'O processo terminou sem concluir (interrompido?)')
+                          or 'The process ended before the run was complete (interrupted?)')
         status['id'] = exec_id
         log_text = (path / 'log.txt').read_text(encoding='utf-8', errors='replace') \
             if (path / 'log.txt').is_file() else ''
@@ -279,7 +284,7 @@ class Executions:
     def _frame(self, observer):
         path = Path(observer['file'])
         if not path.is_file():
-            raise StudioError(f'Arquivo de resultados ausente: {path.name}')
+            raise StudioError(f'A file with results is missing: {path.name}')
         key = (str(path), path.stat().st_mtime)
         if key in self._cache:
             self._cache.move_to_end(key)
@@ -352,8 +357,8 @@ class Executions:
             raise StudioError('This execution has no space observers')
         return merged.sort_values(KEYS, ignore_index=True)
 
-    def series(self, project_name, exec_id, observer_name, stat='mean',
-               variables=None, scenario=None):
+    def _values(self, project_name, exec_id, observer_name):
+        """(observer, table, names of the numeric variables) of an observer or of all spaces."""
         if observer_name == ALL_SPACES:
             observer = {'kind': 'spaces'}
             frame = self._spaces_frame(project_name, exec_id)
@@ -363,6 +368,60 @@ class Executions:
             frame = self._frame(observer)
             available = [v for v in observer['vars']
                          if v in frame and pd.api.types.is_numeric_dtype(frame[v])]
+        return observer, frame, available
+
+    def compare(self, project_name, exec_id, observer_name, stat='mean', variables=None, base=None,
+                first=None, last=None):
+        """Each scenario against a base scenario, by the average of each run over the chosen periods.
+
+        Run n of every scenario draws the same random numbers, so runs with the same number are
+        compared with each other. The interval holds the true difference in 95 of 100 cases.
+        """
+        observer, frame, available = self._values(project_name, exec_id, observer_name)
+        variables = [v for v in (variables or available) if v in available]
+        scenarios = [str(s) for s in dict.fromkeys(self.metadata(project_name, exec_id)['scenarios']['scenarios'])
+                     if str(s) in set(frame['scenario'].astype(str))]
+        base = base or scenarios[0]
+        if base not in scenarios:
+            raise StudioError(f'There is no scenario {base} in this execution')
+        first = int(frame['step'].min()) if first in (None, '') else int(first)
+        last = int(frame['step'].max()) if last in (None, '') else int(last)
+        frame = frame[frame['step'].between(first, last)]
+        if frame.empty or not variables:
+            raise StudioError('There are no results for these periods')
+        data = (frame[KEYS + variables] if observer['kind'] == 'spaces'
+                else self._aggregate(observer, frame, stat, variables))
+        data = data.assign(scenario=data['scenario'].astype(str)).replace([np.inf, -np.inf], np.nan)
+        by_run = data.groupby(['scenario', 'run'])[variables].mean()
+        rows = []
+        for variable in variables:
+            table = by_run[variable].unstack('scenario')
+            for scenario in scenarios:
+                values = table[scenario].dropna()
+                row = {'variable': variable, 'scenario': scenario, 'runs': len(values),
+                       'mean': values.mean(), 'std': values.std()}
+                if scenario != base:
+                    gaps = (table[scenario] - table[base]).dropna()
+                    # sums of the same numbers in another order differ in the last digits
+                    gaps[gaps.abs() <= ROUNDING * table[base].abs().clip(lower=1).reindex(gaps.index)] = 0.0
+                    middle, count = gaps.mean(), len(gaps)
+                    half = (T_VALUES[min(count - 1, 30) - 1] * gaps.std() / math.sqrt(count)
+                            if count > 1 else math.nan)
+                    reference = table[base].reindex(gaps.index).mean()
+                    row.update(difference=middle, low=middle - half, high=middle + half,
+                               percent=100 * middle / abs(reference) if reference else math.nan,
+                               clear=bool(abs(middle) > half) if count > 1 else None)
+                rows.append({k: _clean([v])[0] if isinstance(v, float) else v for k, v in row.items()})
+        return {'base': base, 'scenarios': scenarios, 'first': first, 'last': last, 'stat': stat, 'rows': rows}
+
+    def comparison_csv(self, *args):
+        found = self.compare(*args)
+        columns = ['variable', 'scenario', 'runs', 'mean', 'std', 'difference', 'low', 'high', 'percent', 'clear']
+        return pd.DataFrame(found['rows']).reindex(columns=columns).to_csv(index=False)
+
+    def series(self, project_name, exec_id, observer_name, stat='mean',
+               variables=None, scenario=None):
+        observer, frame, available = self._values(project_name, exec_id, observer_name)
         variables = [v for v in (variables or available) if v in available]
         if scenario:
             frame = frame[frame['scenario'].astype(str) == scenario]
@@ -401,7 +460,7 @@ class Executions:
         if run not in (None, '', 'all'):
             frame = frame[frame['run'] == int(run)]
         if frame.empty:
-            raise StudioError('Nenhum dado para este filtro')
+            raise StudioError('There are no data for this filter')
         step = int(frame['step'].max()) if step in (None, '', 'last') else int(step)
         values = frame.loc[frame['step'] == step, variable].to_numpy(dtype=float)
         values = values[np.isfinite(values)]

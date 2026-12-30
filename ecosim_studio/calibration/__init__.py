@@ -6,7 +6,8 @@ earlier routines of the same request have set.
 * ``check(part, specification, given)`` returns findings before any calculation;
 * ``solve(part, specification, given)`` returns (values, findings, residuals).
 
-Routines are registered in ``ROUTINES``: direct assignment and the steady state.
+Routines are registered in ``ROUTINES``: direct assignment, the steady state and the
+parameter sweep, which sets no values but runs the model (sweep.py).
 """
 import copy
 import datetime as dt
@@ -18,6 +19,8 @@ from ..project import (ProjectError, approved, backup, blocking, digest, finding
 from ..spec import (content_hash, in_bounds, initial_value, load, require_approved,
                     save_approved)
 from .steady_state import SteadyState, implausible
+from . import sweep
+from .sweep import ParameterSweep, is_sweep
 
 REQUESTS, REPORTS = 'calibration/requests', 'calibration/reports'
 
@@ -81,7 +84,8 @@ class DirectAssignment:
                 for a in part['assignments']], [], {}
 
 
-ROUTINES = {'direct_assignment': DirectAssignment, 'steady_state': SteadyState}
+ROUTINES = {'direct_assignment': DirectAssignment, 'steady_state': SteadyState,
+            'parameter_sweep': ParameterSweep}
 
 
 def value_class(variable):
@@ -152,6 +156,9 @@ def check_request(root, data, spec=None):
         findings.append(finding('ST-01', 'blocking', f'There is no scenario {data["scenario"]}'))
     if data['output'] != generate.CONFIG_FILES[1]:
         findings.append(finding('ST-01', 'blocking', f'The output must be {generate.CONFIG_FILES[1]}'))
+    if is_sweep(data) and len(data['routines']) > 1:
+        findings.append(finding('ST-01', 'blocking', 'A sweep needs a request of its own, without other '
+                                'routines'))
     known, given = set(), {}
     for part in data['routines']:
         routine = ROUTINES.get(part['routine'])
@@ -178,8 +185,8 @@ def approve(root, request, person):
     record_approval(root, 'calibration', data, person)
 
 
-def run(root, request):
-    """Run an approved request. Returns (path of the report, report)."""
+def ready(root, request):
+    """(path, request, specification, findings) of a request that is correct and approved."""
     root = Path(root)
     path, data = request_path(root, request)
     spec = require_approved(root)
@@ -188,14 +195,31 @@ def run(root, request):
         raise ProjectError('BAD_INPUT', 'The request has errors', findings)
     if not approved(root, 'calibration', data):
         raise ProjectError('APPROVAL_REQUIRED', f'The user has not approved {request}')
-    values, residuals = {}, {}  # a later routine may replace a value that it lists as unknown
-    for part in data['routines']:
+    return path, data, spec, findings
+
+
+def solve_routines(spec, request):
+    """({variable: value}, findings, residuals) of the routines of a request, in their order."""
+    findings, values, residuals = [], {}, {}  # a later routine may replace a value that it lists as unknown
+    for part in request['routines']:
         given = {k: v['value']['value'] for k, v in values.items()
                  if isinstance(v['value'].get('value'), (int, float))}
         found, more, gaps = ROUTINES[part['routine']].solve(part, spec, given)
         findings += [f for f in more if f not in findings]
         values.update({v['variable']: v for v in found})
         residuals.update(gaps)
+    return values, findings, residuals
+
+
+def run(root, request):
+    """Run an approved request. Returns (path of the report, report)."""
+    root = Path(root)
+    path, data, spec, findings = ready(root, request)
+    if is_sweep(data):
+        raise ProjectError('BAD_INPUT', 'A sweep runs the model and is started by the application, or with '
+                           f'"ecosimstudio calibrate PROJECT {request}"')
+    values, more, residuals = solve_routines(spec, data)
+    findings += [f for f in more if f not in findings]
     values = list(values.values())
     numbers = {v['variable']: v['value'].get('value') for v in values}
     findings += initial_balance(spec, numbers)
@@ -218,7 +242,7 @@ def solved_reports(root):
     root, found = Path(root), []
     for path in (root / REPORTS).glob('*.json'):
         report = read_json(path)
-        if report['result'] != 'not_solved':
+        if report['result'] != 'not_solved' and 'sweep_results' not in report:
             found.append((path.relative_to(root).as_posix(), report))
     return sorted(found, key=lambda f: f[0].rsplit('_', 2)[-2:])
 
@@ -244,26 +268,27 @@ def steady_values(root, spec):
     return {}
 
 
+def blocks_of(spec, scenario, variable):
+    """The parts of a scenario of scenarios.json that hold the value of a variable."""
+    owner = variable['owner']
+    if owner == 'model':
+        return [scenario['scenario_variables'].setdefault('Scenario', {})]
+    if owner in spec.markets:
+        return [scenario['spaces_init'][spec.markets[owner]['space_name']]]
+    return [scenario['agents_init'][spec.agents[a]['class_name']] for a in spec.members(owner)]
+
+
 def _write(root, spec, request, values):
     """Put the values into the scenario; into every scenario where they are missing."""
     target = root / generate.CONFIG_FILES[1]
     old = read_json(target)
     if old is None:
         raise ProjectError('FILE_MISSING', 'Generate the configuration first')
-    classes = {a['id']: a['class_name'] for a in spec.data['agents']}
-    spaces = {m['id']: m['space_name'] for m in spec.data['markets']}
     for name, scenario in old['scenarios'].items():
         for v in values:
             variable = spec.variables[v['variable']]
             entry = generate.variable_json(variable, v['value'])
-            owner = variable['owner']
-            if owner == 'model':
-                blocks = [scenario['scenario_variables'].setdefault('Scenario', {})]
-            elif owner in spaces:
-                blocks = [scenario['spaces_init'][spaces[owner]]]
-            else:
-                blocks = [scenario['agents_init'][classes[a]] for a in spec.members(owner)]
-            for block in blocks:
+            for block in blocks_of(spec, scenario, variable):
                 if name == request['scenario'] or variable['code_name'] not in block:
                     block[variable['code_name']] = entry
     data, _ = generate.scenarios_json(spec, old)  # same order as a new file

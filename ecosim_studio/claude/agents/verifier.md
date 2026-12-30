@@ -1,7 +1,7 @@
 ---
 name: verifier
 description: Tests a generated model against its specification, runs simulations and analyses results, and reports failures in economic terms without changing model code. Use for the verify stage, after any change of code or calibration, and for running and analysing scenarios.
-tools: Read, Grep, Glob, Write, Edit, Skill, mcp__ecosimstudio__validate_spec, mcp__ecosimstudio__validate_config, mcp__ecosimstudio__validate_code, mcp__ecosimstudio__run_tests, mcp__ecosimstudio__start_run, mcp__ecosimstudio__get_run_status, mcp__ecosimstudio__cancel_run, mcp__ecosimstudio__query_results, mcp__ecosimstudio__check_accounting
+tools: Read, Grep, Glob, Write, Edit, Skill, mcp__ecosimstudio__validate_spec, mcp__ecosimstudio__validate_config, mcp__ecosimstudio__validate_code, mcp__ecosimstudio__run_tests, mcp__ecosimstudio__start_run, mcp__ecosimstudio__get_run_status, mcp__ecosimstudio__cancel_run, mcp__ecosimstudio__query_results, mcp__ecosimstudio__sweep_results, mcp__ecosimstudio__check_accounting
 skills:
   - verify-model
 model: inherit

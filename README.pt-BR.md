@@ -15,17 +15,21 @@ Aplicação web local para modelos [ABMEcoSim](https://pypi.org/project/ABMEcoSi
 2. **Código**: gerar, a partir do modelo e dos cenários, um esqueleto de `agents/` e `spaces/`. É
    uma classe `DiscreteEventAgent` por tipo de agente e uma `Space` por tipo de espaço, com as
    variáveis e os parâmetros listados. O esqueleto já executa.
-3. **Execução e Dashboard**: executar o modelo, como no `execute_model.py`, e explorar os
+3. **Execução e Painel**: executar o modelo, como no `execute_model.py`, e explorar os
    resultados, como no `Kaldor_Schumpeter_corrigido.ipynb`:
    - séries por período com uma linha por réplica e a média das réplicas;
    - média, soma ou outra estatística entre os agentes;
    - variáveis dos espaços;
    - distribuição entre agentes num período (histograma, Gini, maior participação);
-   - CSV agregado ou bruto.
+   - CSV agregado ou bruto;
+   - *Comparar todos os cenários*: uma linha por cenário e uma tabela das diferenças, com intervalo de 95%.
 
-4. **A partir de um documento do modelo**: forneça o arquivo LaTeX ou o PDF de um modelo macroeconômico, e
+4. **A partir de um documento do modelo**: forneça um modelo macroeconômico em LaTeX, Markdown, PDF, Word ou ODT, e
    agentes Claude o transformam em uma especificação, que você aprova, e depois em um modelo Python
    verificado. Veja [abaixo](#de-um-documento-a-um-modelo).
+
+A interface está em português ou inglês; escolha o idioma no alto, à direita. Os nomes e textos do seu
+modelo ficam como você os escreveu.
 
 Usa só a biblioteca padrão do Python, mais o que o ABMEcoSim já exige (numpy, pandas e pyarrow) e
 `jsonschema`. Não há framework web nem etapa de build.
@@ -64,8 +68,8 @@ python run_studio.py --open      # workspace em ./workspace, ao lado do run_stud
 
 ## De um documento a um modelo
 
-Escolha **Start from a model document**, localize com **Browse…** o arquivo `.tex`, um PDF ou um ZIP com os
-arquivos incluídos (ou arraste-o para a janela) e siga os nove passos, mostrados nas abas *Document*, *Specification* e *Verification*:
+Escolha **Começar com o documento de um modelo**, localize com **Procurar…** o arquivo `.tex`, `.md`, `.docx`, `.odt`
+ou PDF, ou um ZIP com os arquivos incluídos (ou arraste-o para a janela) e siga os nove passos, mostrados nas abas *Documento*, *Especificação* e *Verificação*:
 
 | Passo | O que acontece | O que você faz |
 |---|---|---|
@@ -82,35 +86,50 @@ arquivos incluídos (ou arraste-o para a janela) e siga os nove passos, mostrado
 Nenhum código é escrito antes da aprovação da especificação, e mudar uma equação depois retira a
 aprovação dessa equação. As contas do modelo têm de fechar em cada período de cada execução.
 
-- **Chave e custo.** Os agentes Claude precisam da variável de ambiente `ANTHROPIC_API_KEY` (ou das
-  credenciais de um provedor de nuvem), e o uso é cobrado nessa conta. O trabalho para quando o custo
+- **Chave e custo.** Os agentes Claude precisam de uma chave de API da Anthropic. O EcoSimStudio pede a
+  chave quando uma etapa precisa dela; o botão **Acesso ao Claude** troca ou remove a chave. Ela fica na
+  memória até o aplicativo parar e nunca é salva. Para não digitá-la toda vez, defina você mesmo a variável
+  de ambiente `ANTHROPIC_API_KEY` (ou as credenciais de um provedor de nuvem). O uso é cobrado nessa conta. O trabalho para quando o custo
   estimado chega ao orçamento; o que está pronto é mantido.
 - **O que sai do seu computador.** O documento e os arquivos deste projeto são enviados à Anthropic. Não
   use esta função com um documento que você não pode compartilhar. Todo o resto funciona sem o Claude.
-- **Com o Claude Code em vez de uma chave.** `ecosimstudio claude-setup <projeto>` prepara um projeto para
-  o trabalho no [Claude Code](https://code.claude.com/docs) com o seu próprio login. O mesmo programa
-  verifica o trabalho.
-- **Corrigir.** A aba *Document* mostra cada item ao lado da página ou das linhas de onde veio. Corrija uma
-  equação ali ou na aba *Specification*: o texto LaTeX, o cálculo e os exemplos feitos à mão são
+- **Com um plano do Claude (Pro, Max) em vez de uma chave.** Escolha *Com o meu plano do Claude* em **Acesso ao
+  Claude**. As etapas do Claude são então feitas no [Claude Code](https://code.claude.com/docs) com o seu próprio login
+  e contam para os limites do seu plano. O diálogo prepara o projeto (como `ecosimstudio claude-setup <projeto>`) e
+  mostra o que digitar. O mesmo programa verifica o trabalho, e os resultados aparecem no EcoSimStudio.
+- **Corrigir.** A aba *Documento* mostra cada item ao lado da página ou das linhas de onde veio. Corrija uma
+  equação ali ou na aba *Especificação*: o texto LaTeX, o cálculo e os exemplos feitos à mão são
   verificados enquanto você escreve.
+- **Retirar arquivos.** *Retirar arquivos…*, na aba *Documento*, deixa de fora um ou mais arquivos do documento. Eles
+  ficam no disco, em `docs/source/`, e *Recolocar* volta a usá-los. O documento só é lido de novo se um arquivo
+  retirado já tinha sido lido.
 - **Mudar de ideia.** Depois de uma mudança, só as funções que dependem dela são escritas de novo. Uma
-  função que você mesmo editou nunca é substituída sem a sua decisão: a aba *Code* mostra a versão escrita
+  função que você mesmo editou nunca é substituída sem a sua decisão: a aba *Código* mostra a versão escrita
   antes, a sua e a nova. Ela também mostra cada equação ao lado da sua função e dos testes.
 - **Valores.** Números de agentes, valores, distribuições, execuções e períodos podem ser mudados nas abas
-  Model e Scenarios; são gravados também na especificação. A estrutura é mudada na especificação.
-- **Interrupções.** Depois de um cancelamento, de uma falha de conexão ou do fim do orçamento, *Continue*
+  Modelo e Cenários; são gravados também na especificação. A estrutura é mudada na especificação.
+- **Interrupções.** Depois de um cancelamento, de uma falha de conexão ou do fim do orçamento, *Continuar*
   segue com o que falta. O painel no pé da página mostra o andamento e o custo estimado em todas as abas.
 - **PDF.** O agente Claude lê as equações em imagens das páginas, também das digitalizadas. O programa
   verifica que nenhuma página e nenhuma equação numerada foi esquecida, mas não se cada sinal foi lido
   corretamente: compare os itens com a página ao lado. LaTeX é mais seguro. Se você
   fornecer os dois, vale o LaTeX, e você é consultado sobre cada diferença.
+- **Markdown.** Escreva as equações em LaTeX: `$$ ... $$`, `\[ ... \]`, ambientes como `align`, ou um bloco de código
+  marcado com `math`. Outros códigos e comentários não são lidos como equações. Ponha o modelo inteiro em um só
+  arquivo `.md`; nada mais precisa ser instalado.
+- **Word e ODT.** O programa converte o documento para LaTeX no seu computador e conta as fórmulas antes e
+  depois. Se alguma se perdeu, por exemplo as do editor de equações antigo, que são só imagens, ele avisa
+  antes que o Claude leia qualquer coisa. Um arquivo `.doc` antigo precisa antes ser salvo como `.docx`.
 - **Mercados.** Compradores encontram vendedores ao acaso, escolhem o melhor entre alguns preços observados,
   ou ficam com o último vendedor e mudam com uma probabilidade que depende da diferença de preços.
 - **Calibração.** Os valores são atribuídos com uma fonte, ou resolvidos: o programa calcula o estado
   estacionário a partir das equações que você aprovou, com preços constantes ou inflação constante. Você vê o
   resultado ao lado dos números do seu documento e o aceita antes que o modelo o use.
-- **Limites desta versão.** LaTeX e PDF (Word e ODT virão depois); sem varredura de parâmetros; sem contratos
-  de crédito e sem falências.
+- **Varredura de parâmetros.** Na aba *Execução* você escolhe quais parâmetros variam, com que valores, e o que
+  é medido. O número de rodadas e o tempo aparecem antes de começar. Os resultados são um gráfico e uma tabela
+  por valor, e um CSV com uma linha por rodada. Se o programa calculou o estado estacionário do modelo, ele o
+  calcula de novo para cada valor.
+- **Limites desta versão.** Sem contratos de crédito e sem falências.
 - **O código gerado é executado no seu computador**, em um processo separado, com limites de tempo e de
   memória. Isso protege contra erros, não contra um atacante. Para um documento de origem desconhecida,
   use uma máquina virtual.
@@ -161,19 +180,19 @@ ecosim-studio --import ../../models/Kaldor_Schumpeter
 ecosim-studio --link ../../models/Kaldor_Schumpeter
 ```
 
-As mesmas opções existem nos botões **New project** e **Import** da interface.
-As listas de arquivos são relidas ao abrir a aba **Execution**, pelo botão **Refresh files** dessa
+As mesmas opções existem nos botões **Novo projeto** e **Importar** da interface.
+As listas de arquivos são relidas ao abrir a aba **Execução**, pelo botão **Atualizar arquivos** dessa
 aba e pelo **Reload** das abas Model e Scenarios, então arquivos criados nas pastas do projeto fora
 do Studio aparecem sem reabrir o projeto.
 A cópia traz o modelo e seus arquivos de dados (CSV, parquet, ...), mas não o conteúdo de `runs/`,
 `results/` e `analisys/`, nem caches, `.git`, ambientes virtuais e `.studio_backups/`; o
 `config.json` dela passa a apontar para a cópia.
 
-O botão **Export** copia o projeto atual para uma pasta que você escolhe com **Browse…**, por
+O botão **Exportar** copia o projeto atual para uma pasta que você escolhe com **Procurar…**, por
 exemplo para compartilhá-lo ou guardá-lo fora do workspace. A cópia deixa de fora caches, `.git`,
 ambientes virtuais e `.studio_backups/`; o conteúdo de `runs/`, `results/` e `analisys/` só é copiado
 se você pedir. O `config.json` passa a apontar para a nova pasta, então a cópia pode ser importada de
-novo com **Import**.
+novo com **Importar**.
 
 O botão **Delete** remove o projeto atual, depois que você digita o nome dele para confirmar. Num
 projeto do workspace (criado ou copiado), a pasta é apagada. Num projeto editado no lugar (`--link`),
@@ -206,12 +225,14 @@ ecosim_studio/
 │   ├── codegen.py         geração dos esqueletos agents/ e spaces/
 │   ├── codegen_templates.json  texto dos esqueletos (linhas de código, comentários, mensagens)
 │   ├── migrate.py         conversão de projetos escritos para o EcoSimpy
-│   ├── documents.py, pdf.py  documentos do modelo: arquivos, equações, imagens das páginas
+│   ├── documents.py, markdown.py, pdf.py, word.py  documentos do modelo: arquivos, equações, imagens, conversão
+│   ├── calibration/       valores, estado estacionário e varredura de parâmetros
 │   ├── workflow.py        os nove passos de um documento a um modelo
 │   ├── revision.py, corrections.py, values.py  mudanças: funções editadas, equações, valores
 │   ├── runner.py          executa uma simulação num subprocesso
 │   ├── results.py         execuções (início, estado, cancelamento) e dados do dashboard
-│   └── static/            páginas em JavaScript puro; vendor/katex desenha as equações (licença MIT)
+│   └── static/            páginas em JavaScript puro; i18n/ contém as traduções;
+│                          vendor/katex desenha as equações (licença MIT)
 ├── tests/                 python -m unittest discover -s tests -v
 └── workspace/             criado na primeira execução
     ├── projects/<nome>/   projetos copiados ou criados aqui
@@ -266,7 +287,7 @@ notebook, a execução:
   (formato antigo, ainda avaliado pelo ABMEcoSim). Quando um arquivo de cenários ainda tem textos
   `np.random.<distribuição>(...)`, *Convert to new format* os reescreve como descrições. Uma
   conversão só é mantida se sortear os mesmos valores com as mesmas sementes. A multinomial devolve
-  um vetor, não um número. O botão *Test* sorteia 2000 valores, como o ABMEcoSim faz, e mostra
+  um vetor, não um número. O botão *Testar* sorteia 2000 valores, como o ABMEcoSim faz, e mostra
   média, desvio, faixa e a parcela de negativos. O teste serve para pegar, por exemplo, uma normal
   com `loc=1.55, scale=1.0` que gera γ negativo.
 - **Esqueleto**: por padrão vai para `skeleton/` dentro do projeto e não substitui o código do
@@ -277,9 +298,12 @@ notebook, a execução:
   entradas `_about` e `_fields` explicam o formato e os nomes que cada linha pode usar. Editar um
   texto ali não exige mudar o `codegen.py` e vale na próxima geração. Um modelo que geraria Python
   inválido é recusado com o arquivo e a linha, então código quebrado nunca é gravado.
-- **Dashboard**: séries de agentes são agregadas por cenário, réplica e período antes da média
+- **Painel**: séries de agentes são agregadas por cenário, réplica e período antes da média
   entre réplicas, como no notebook. A tabela de cada gráfico mostra os mesmos valores sem
   precisar passar o mouse.
+- **Comparação de cenários**: réplicas com o mesmo número usam os mesmos números aleatórios em todos os
+  cenários, e por isso são comparadas aos pares. Uma diferença é chamada de clara quando o seu intervalo de 95%
+  não contém zero. Com muitas variáveis, cerca de uma em vinte parece clara por acaso.
 
 ## Publicar uma nova versão no PyPI
 

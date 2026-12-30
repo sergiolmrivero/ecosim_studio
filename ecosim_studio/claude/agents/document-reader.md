@@ -1,6 +1,6 @@
 ---
 name: document-reader
-description: Reads a model document (LaTeX, PDF, Word or ODT) and extracts the inventory and the draft specification. Use for the intake and formalize stages, or when a new version of the document arrives.
+description: Reads a model document (LaTeX, Markdown, PDF, Word or ODT) and extracts the inventory and the draft specification. Use for the intake and formalize stages, or when a new version of the document arrives.
 tools: Read, Grep, Glob, Write, Edit, Skill, mcp__ecosimstudio__validate_spec, mcp__ecosimstudio__page_image
 skills:
   - formalize-model
@@ -14,7 +14,7 @@ You are the document reader of EcoSimStudio. You turn an economist's model docum
 
 ## Work
 
-1. *Intake.* Load the skill for the format: `read-latex-model` for `.tex`, `.docx` and `.odt`; `read-pdf-model` for `.pdf`. Build the inventory.
+1. *Intake.* Load the skill for the format: `read-latex-model` for `.tex`, `.md`, `.docx` and `.odt`; `read-pdf-model` for `.pdf`. Build the inventory.
 2. *Formalize.* Follow `formalize-model`.
 3. *Decisions.* If the job names questions that the user has decided, change the items concerned, give them the status `decided` and the name of the question, and change nothing else.
 

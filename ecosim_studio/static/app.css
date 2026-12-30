@@ -10,6 +10,13 @@
   --axis: #c2c2c2;
   --border: rgba(11, 11, 11, 0.10);
   --series-1: #257de0;
+  --series-2: #f47230;
+  --series-3: #00b894;
+  --series-4: #f2a600;
+  --series-5: #ee7fac;
+  --series-6: #008a17;
+  --series-7: #6a4ce2;
+  --series-8: #ec4647;
   --series-1-wash: rgba(37, 125, 224, 0.10);
   --replica: #b4b4b4;
   --accent: #257de0;
@@ -45,6 +52,13 @@
     --axis: #474747;
     --border: rgba(255, 255, 255, 0.10);
     --series-1: #338ced;
+    --series-2: #e76624;
+    --series-3: #00a888;
+    --series-4: #d28e05;
+    --series-5: #e24d8b;
+    --series-6: #0aac23;
+    --series-7: #9887ef;
+    --series-8: #eb6263;
     --series-1-wash: rgba(51, 140, 237, 0.14);
     --replica: #5a5a5a;
     --accent: #338ced;
@@ -72,6 +86,13 @@
   --axis: #474747;
   --border: rgba(255, 255, 255, 0.10);
   --series-1: #338ced;
+  --series-2: #e76624;
+  --series-3: #00a888;
+  --series-4: #d28e05;
+  --series-5: #e24d8b;
+  --series-6: #0aac23;
+  --series-7: #9887ef;
+  --series-8: #eb6263;
   --series-1-wash: rgba(51, 140, 237, 0.14);
   --replica: #5a5a5a;
   --accent: #338ced;
@@ -108,9 +129,11 @@ code, pre, .mono { font-family: var(--mono); font-size: 12.5px; }
   border-bottom: 1px solid var(--border); position: sticky; top: 0; z-index: 5;
 }
 .brand { font-weight: 650; font-size: 16px; margin-right: 8px; white-space: nowrap; flex-shrink: 0; }
-.project-picker { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.project-picker { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
 .project-picker select { max-width: 260px; }
 .label { color: var(--text-secondary); font-size: 12px; }
+#project-select { min-width: 9rem; }
+#language { min-width: 7.5rem; flex-shrink: 0; }
 #project-path { max-width: 40vw; min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .topbar > .btn { flex-shrink: 0; }
 .tabs {
@@ -398,6 +421,9 @@ body.has-job #toasts { bottom: 70px; }
 .pick { border: 1px dashed var(--border); border-radius: 8px; padding: 4px 12px 8px; }
 .pick .spec-row > span { min-width: 0; overflow-wrap: anywhere; }
 .dialog-form .pick label.btn { display: inline-flex; }
+.remove-files { border: 1px solid var(--border); border-radius: 8px; padding: 8px 14px; margin: 10px 0; }
+.remove-files .check { display: flex; gap: 8px; align-items: center; margin: 6px 0; overflow-wrap: anywhere; }
+.removed-files { list-style: none; margin: 4px 0; padding: 0; }
 .drop.over { border-color: var(--accent); background: var(--series-1-wash); }
 .page-sheet { max-height: 72vh; overflow: auto; background: var(--surface-2); border-radius: 8px; }
 .page-image { position: relative; }
@@ -423,6 +449,14 @@ body.has-job #toasts { bottom: 70px; }
 .equation-editor .example-result { min-width: 140px; }
 .equation-editor td input { min-width: 70px; }
 .symbols { columns: 2; column-gap: 32px; padding-left: 18px; }
+#dlg-key .dialog-form { width: min(640px, 94vw); }
+#dlg-key .radio-row label { align-items: flex-start; }
+#way-key, #way-plan { display: flex; flex-direction: column; gap: 10px; }
+#way-plan ol { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 10px; font-size: 13px; }
+#way-plan .copy-line { display: flex; gap: 8px; align-items: flex-start; margin-top: 4px; }
+#way-plan .copy-line pre { flex: 1; margin: 0; padding: 6px 8px; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px var(--mono); border: 1px solid var(--border); border-radius: 6px; }
+#dlg-key p { margin: 0; }
+#dlg-key p:empty { display: none; }
 #dlg-approve .dialog-form { width: min(680px, 94vw); }
 #approve-summary { max-height: 50vh; overflow: auto; }
 
@@ -440,3 +474,11 @@ body.has-job #toasts { bottom: 70px; }
 .link-button { border: 0; background: none; padding: 0; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
 @media (max-width: 900px) { .two-columns, .versions { grid-template-columns: 1fr; } }
 .code-layout > * { min-width: 0; }
+
+/* parameter sweeps */
+.sweep-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; margin: 6px 0; }
+.sweep-row .field > input { width: 96px; }
+.sweep-row .field > input.wide { width: 220px; }
+.sweep-group { border: 0; padding: 0; margin: 12px 0; }
+.sweep-group legend { font-weight: 600; padding: 0; }
+.legend .dot-key { width: 8px; height: 8px; border-radius: 50%; background: var(--replica); display: inline-block; }

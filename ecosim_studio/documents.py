@@ -4,7 +4,8 @@
 displayed equations with their lines; understanding them is the work of the
 document reader. Its result is compared with the inventory, so that no
 equation is lost unnoticed. For a PDF, ``pdf`` finds the pages and the printed
-equation numbers.
+equation numbers. Word and ODT documents are converted to LaTeX by ``word``.
+Markdown is read like LaTeX, after ``markdown`` has found its formulas.
 """
 import io
 import re
@@ -12,15 +13,16 @@ import zipfile
 from collections import Counter
 from pathlib import Path
 
-from . import pdf
-from .project import (INVENTORY, ProjectError, digest, finding, read_json, schema_findings,
-                      write_json)
+from . import markdown, pdf, word
+from .project import (INVENTORY, REMOVED, ProjectError, digest, finding, read_json, removed,
+                      schema_findings, write_json)
 
 SOURCE = 'docs/source'
 SCAN = 'docs/extraction/scan.json'
 MAX_BYTES = 100 * 1024 * 1024
-TEXT = {'.tex', '.bib', '.bbl', '.sty', '.cls', '.bst'}
+TEXT = {'.tex', '.bib', '.bbl', '.sty', '.cls', '.bst'} | markdown.SUFFIXES
 IMAGES = {'.png', '.jpg', '.jpeg', '.pdf', '.eps', '.svg'}
+WORD = set(word.FORMATS)
 DISPLAYED = ('equation', 'align', 'gather', 'multline', 'eqnarray', 'displaymath', 'flalign',
              'alignat')
 INSTRUCTION_RE = re.compile(
@@ -51,7 +53,7 @@ def store(root, name, data):
         except zipfile.BadZipFile:
             raise ProjectError('BAD_INPUT', 'The archive cannot be read') from None
         members = [m for m in archive.infolist() if not m.is_dir()
-                   and Path(m.filename).suffix.lower() in TEXT | IMAGES
+                   and Path(m.filename).suffix.lower() in TEXT | IMAGES | WORD
                    and '__MACOSX' not in m.filename]
         if sum(m.file_size for m in members) > MAX_BYTES or len(members) > 2000:
             raise ProjectError('TOO_LARGE', 'The contents of the archive are larger than 100 MB')
@@ -67,11 +69,11 @@ def store(root, name, data):
     for relative, content in files.items():
         parts = relative.replace('\\', '/').split('/')
         suffix = Path(relative).suffix.lower()
-        if suffix not in TEXT | IMAGES:
-            kind = {'.docx': 'Word', '.odt': 'ODT'}.get(suffix)
-            raise ProjectError('UNKNOWN_TYPE', f'{kind} documents cannot be read in this version. '
-                               'Please supply the LaTeX file or a PDF' if kind else
-                               f'Files of type {suffix or "unknown"} are not used')
+        if suffix == '.doc':
+            raise ProjectError('UNKNOWN_TYPE', 'Files of the old Word format .doc cannot be read. Open the '
+                               'file in Word or LibreOffice and save it as .docx')
+        if suffix not in TEXT | IMAGES | WORD:
+            raise ProjectError('UNKNOWN_TYPE', f'Files of type {suffix or "unknown"} are not used')
         targets[folder.joinpath(*parts)] = content
     for target, content in targets.items():
         if target.is_file() and target.read_bytes() != content:
@@ -80,14 +82,50 @@ def store(root, name, data):
             target.replace(old / target.name)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(content)
-    return sorted(t.relative_to(root).as_posix() for t in targets)
+    added = sorted(t.relative_to(root).as_posix() for t in targets)
+    if known := removed(root):  # a file that is added again is in use again
+        write_json(Path(root) / REMOVED, {p: unused for p, unused in known.items() if p not in added})
+    return added
 
 
 def sources(root):
     """{path: hash} of all files of the document."""
-    folder = Path(root) / SOURCE
-    return {p.relative_to(root).as_posix(): digest(p.read_bytes())
-            for p in sorted(folder.rglob('*')) if p.is_file()}
+    return {p.relative_to(root).as_posix(): digest(p.read_bytes()) for p in _files(root)}
+
+
+def _files(root, *suffixes):
+    """Files of the document that are in use, all or those with these endings."""
+    without = {Path(root) / p for p in removed(root)}
+    return [p for p in sorted((Path(root) / SOURCE).rglob('*')) if p.is_file() and p not in without
+            and (not suffixes or p.suffix.lower() in suffixes)]
+
+
+def remove(root, paths, read=False):
+    """Leave these files out; they stay on the disk. True if the document must be read again.
+    ``read``: the last reading knew all files that are there now."""
+    known = set(sources(root))
+    _check_known(paths, known)
+    data = read_json(Path(root) / SCAN) or {}
+    used = {*data.get('read_files', ()), data.get('pdf', {}).get('path'),
+            *(f['path'] for f in data.get('included_files', ()))}
+    write_json(Path(root) / REMOVED, {**removed(root), **{p: read and p not in used for p in paths}})
+    return not read or bool(used & set(paths))
+
+
+def restore(root, paths):
+    """Use removed files again. True if all of them were without use when they were removed."""
+    known = removed(root)
+    _check_known(paths, known)
+    write_json(Path(root) / REMOVED, {p: unused for p, unused in known.items() if p not in paths})
+    return all(known[p] for p in paths)
+
+
+def _check_known(paths, known):
+    if not paths:
+        raise ProjectError('BAD_INPUT', 'No file was chosen')
+    for path in paths:
+        if path not in known:
+            raise ProjectError('NOT_FOUND', f'There is no such file in the document: {path}')
 
 
 # ----------------------------------------------------------------------
@@ -107,39 +145,77 @@ def _without_comments(text):
     return re.sub(r'(?<!\\)((?:\\\\)*)%.*', r'\1', text)
 
 
+def _markdown_files(root):
+    """Markdown files that can be a model document; a README describes a folder."""
+    files = _files(root, *markdown.SUFFIXES)
+    return [p for p in files if p.stem.lower() != 'readme'] or files
+
+
 def main_file(root):
-    files = [p for p in sorted((Path(root) / SOURCE).rglob('*.tex'))
+    files = [p for p in _files(root, '.tex')
              if re.search(r'\\documentclass\b', _without_comments(_text(p)))]
     if len(files) == 1:
         return files[0]
     if files:
         raise ProjectError('MAIN_FILE', 'Several files could be the main document: '
                            + ', '.join(p.name for p in files) + '. Keep only one model per project')
-    files = sorted((Path(root) / SOURCE).rglob('*.pdf'))
+    readme = [p for p in _markdown_files(root) if p.stem.lower() == 'readme']
+    files = [] if readme else _markdown_files(root)
+    if len(files) == 1:
+        return files[0]
+    if files:
+        raise ProjectError('MAIN_FILE', 'Several Markdown files could be the document: '
+                           + ', '.join(p.name for p in files) + '. Put the whole model into one file')
+    files = _files(root, *WORD)
+    if len(files) == 1:
+        return files[0]
+    if files:
+        raise ProjectError('MAIN_FILE', 'Several Word or ODT files could be the document: '
+                           + ', '.join(p.name for p in files) + '. Keep only one model per project')
+    files = _files(root, '.pdf')
     if len(files) == 1:
         return files[0]
     if files:
         raise ProjectError('MAIN_FILE', 'Several PDF files could be the document: '
                            + ', '.join(p.name for p in files) + '. Keep only one model per project')
+    if len(readme) == 1:  # it is the only document
+        return readme[0]
     raise ProjectError('MAIN_FILE', 'No model document was found. Add a LaTeX file with '
-                       '\\documentclass, or a PDF')
+                       '\\documentclass, a Markdown, Word or ODT file, or a PDF')
+
+
+def kind_of(path):
+    """'LaTeX', 'Markdown', 'Word', 'ODT' or 'PDF', as the user calls the format."""
+    return word.NAMES[format_of(path)]
+
+
+def format_of(path):
+    """The same in the terms of the file formats."""
+    suffix = Path(path).suffix.lower()
+    return word.FORMATS.get(suffix) or ('pdf' if suffix == '.pdf' else
+                                        'markdown' if suffix in markdown.SUFFIXES else 'latex')
 
 
 def _same_document(root, main, figures):
     """(the PDF version of a LaTeX document or None, PDF files that are not compared)."""
-    others = [p for p in sorted((Path(root) / SOURCE).resolve().rglob('*.pdf'))
+    others = [p for p in _files(Path(root).resolve(), '.pdf')
               if p.relative_to(root).as_posix() not in figures]
-    same = [p for p in others if p.stem == main.stem]
-    if not same and len(others) == 1:
+    if main.suffix.lower() == '.tex':  # a Markdown or Word file beside a LaTeX document is not read
+        others += [p.resolve() for p in _markdown_files(root) if p.stem.lower() != 'readme']
+    if main.suffix.lower() not in WORD:
+        others += _files(Path(root).resolve(), *WORD)
+    same = [p for p in others if p.stem == main.stem and p.suffix.lower() == '.pdf']
+    if not same and len(others) == 1 and others[0].suffix.lower() == '.pdf':
         same = others
     return (same[0], [p for p in others if p != same[0]]) if len(same) == 1 else (None, others)
 
 
-def _find(base, main, name, suffixes):
+def _find(root, base, main, name, suffixes):
+    without = {(root / p).resolve() for p in removed(root)}
     for folder in dict.fromkeys((main.parent, base.parent)):
         for suffix in ('', *suffixes):
             path = (folder / (name + suffix)).resolve()
-            if path.is_file() and main.parent.resolve() in (path.parent, *path.parents):
+            if path.is_file() and path not in without and main.parent.resolve() in (path.parent, *path.parents):
                 return path
     return None
 
@@ -185,7 +261,8 @@ def _is_damaged(content):
         len(re.findall(r'\\left\b', content)) != len(re.findall(r'\\right\b', content))
 
 
-def _equations(text, file):
+def _equations(text, file, prose=None):
+    """Displayed equations. ``prose`` finds the place where ordinary text begins in a formula, if any."""
     found = []
     names = '|'.join(DISPLAYED)
     opening = re.compile(rf'\\begin\{{({names})(\*?)\}}|\\\[|(?<!\\)\$\$')
@@ -199,7 +276,11 @@ def _equations(text, file):
         following = opening.search(text, match.end())
         lost = end is None or bool(match.group(1) and following and following.start() < end.start()
                                    and following.group(1))
-        if lost:  # the end is missing: stop before the next equation or empty line
+        text_from = prose(text[match.end():end.start()]) if prose and end and not match.group(1) else None
+        if text_from is not None:  # the "$$" that was found begins the next equation
+            lost, stop = True, match.end() + text_from
+            content, position = text[match.end():stop], stop
+        elif lost:  # the end is missing: stop before the next equation or empty line
             blank = re.compile(r'\n\s*\n').search(text, match.end())
             stops = [m.start() for m in (following, blank) if m]
             stop = min(stops) if stops else len(text)
@@ -223,8 +304,9 @@ def scan(root, fresh=False):
     """What can be found in the document without understanding it.
 
     LaTeX: files, macros and displayed equations. PDF: pages and printed equation numbers;
-    these come from the last ``write_scan`` unless ``fresh``. With ``fresh=None`` no PDF is
-    ever opened (web server); an unknown PDF is then left out.
+    these come from the last ``write_scan`` unless ``fresh``, and so does the converted text of
+    a Word or ODT file. With ``fresh=None`` no PDF is ever opened and nothing is converted (web
+    server); an unknown PDF is then left out.
     """
     root = Path(root).resolve()
     main = main_file(root)
@@ -233,7 +315,8 @@ def scan(root, fresh=False):
                 'read_files': {main.relative_to(root).as_posix(): digest(main.read_bytes())},
                 'included_files': [], 'macros': {}, 'equations': [], 'instruction_like_text': [],
                 **_pdf(root, main, fresh)}
-    data = _scan_latex(root, main)
+    read = {'latex': _scan_latex, 'markdown': _scan_markdown}.get(format_of(main))
+    data = read(root, main) if read else _scan_word(root, main, fresh)
     version, ignored = _same_document(root, main, {f['path'] for f in data['included_files']})
     if ignored:
         data['not_compared'] = [p.relative_to(root).as_posix() for p in ignored]
@@ -246,6 +329,59 @@ def scan(root, fresh=False):
             data['instruction_like_text'] += found.pop('instruction_like_text')
             data.update(found)
     return data
+
+
+def _scan_markdown(root, main):
+    raw, relative = _text(main), main.relative_to(root).as_posix()
+    text = markdown.formulas(raw)
+    equations = []
+    for e in _equations(text, relative, markdown.prose):
+        lines = raw.split('\n')
+        if lines[e['line_start'] - 1].lstrip().startswith('>'):
+            e['content'] = markdown.unquoted(e['content']).strip()
+        label = markdown.LABEL.search(lines[e['line_end'] - 1])
+        if label:
+            e['labels'].append(label.group(1))
+        if e['environment'] == 'displaymath' and not e['damaged']:  # "$$" around an environment
+            inner = _equations(e['content'], relative)
+            if inner:
+                e['rows'] = sum(i['rows'] for i in inner)
+        if e['damaged'] or not _only_macros(e['content']):
+            equations.append(e)
+    files = []
+    for name, role, suffixes, effect in (
+            *((n, 'figure', (), 'The figure; its caption can still be read') for n in markdown.figures(text)),
+            *((n, 'bibliography', ('.bib',), 'Titles of the cited works; no equation is lost')
+              for n in markdown.bibliography(raw))):
+        path = None if '://' in name else _find(root, main, main, name, suffixes)
+        files.append({'path': path.relative_to(root).as_posix() if path else name, 'role': role,
+                      'found': bool(path), **({} if path else {'effect': effect})})
+    return {'main': relative, 'read_files': {relative: digest(main.read_bytes())}, 'included_files': files,
+            'macros': _macros(text), 'equations': equations, 'instruction_like_text': [
+                {'file': relative, 'line_start': (line := _line(raw, m.start())),
+                 'text': raw.split('\n')[line - 1].strip()[:300]} for m in INSTRUCTION_RE.finditer(raw)]}
+
+
+def _only_macros(content):
+    """A formula that shows nothing: it is empty or only defines macros."""
+    while match := re.search(r'\\(?:(?:re)?newcommand\*?|def|DeclareMathOperator\*?)[^{\n]*(?=\{)', content):
+        end = _group(content, match.end())[1]
+        if re.match(r'(?:\[[^]]*\])*\s*\{', content[end:]):  # \newcommand{\name}[n]{text}
+            end = _group(content, content.index('{', end))[1]
+        content = content[:match.start()] + content[end:]
+    return not content.strip()
+
+
+def _scan_word(root, main, fresh):
+    """The converted text of a Word or ODT file, read like LaTeX."""
+    facts = (read_json(root / SCAN) or {}).get('converted')
+    if fresh or not word.current(root, main, facts):
+        if fresh is None:
+            raise ProjectError('NOT_READY', 'The document has changed and must be read again')
+        facts = word.convert(root, main)
+    data = _scan_latex(root, root / word.CONVERTED)
+    relative = main.relative_to(root).as_posix()
+    return {**data, 'main': relative, 'read_files': {relative: facts['source_sha256']}, 'converted': facts}
 
 
 def _pdf(root, path, fresh):
@@ -293,17 +429,17 @@ def _scan_latex(root, main):
                                'text': raw.split('\n')[line - 1].strip()[:300]})
         for match in re.finditer(r'\\(input|include|subfile)\s*\{([^}]+)\}', text):
             name = match.group(2).strip()
-            found = _find(path, main, name, ('.tex',))
+            found = _find(root, path, main, name, ('.tex',))
             note(name, found, 'input', 'All text and equations of this file')
             if found:
                 read(found)
         for match in re.finditer(r'\\includegraphics\s*(?:\[[^]]*\])?\s*\{([^}]+)\}', text):
-            note(match.group(1), _find(path, main, match.group(1),
+            note(match.group(1), _find(root, path, main, match.group(1),
                                        ('.pdf', '.png', '.jpg', '.jpeg', '.eps')),
                  'figure', 'The figure; its caption can still be read')
         for match in re.finditer(r'\\(?:bibliography|addbibresource)\s*\{([^}]+)\}', text):
             for name in match.group(1).split(','):
-                note(name.strip(), _find(path, main, name.strip(), ('.bib', '.bbl')),
+                note(name.strip(), _find(root, path, main, name.strip(), ('.bib', '.bbl')),
                      'bibliography', 'Titles of the cited works; no equation is lost')
     read(main)
     order = {p.relative_to(root).as_posix(): i for i, p in enumerate(
@@ -326,7 +462,7 @@ def _at(place):
 
 
 def file_findings(data):
-    """IN-01 to IN-05 and IN-08, from a scan."""
+    """IN-01 to IN-05, IN-08 and IN-10, from a scan."""
     findings = []
     codes = {'input': ('IN-01', 'blocking', 'The included file'), 'figure': ('IN-02', 'warning',
              'The figure'), 'bibliography': ('IN-03', 'warning', 'The bibliography')}
@@ -342,14 +478,44 @@ def file_findings(data):
                                     'match. Compare it with your original',
                                     technical=f'{e["file"]}:{e["line_start"]}'))
     for name in data.get('not_compared', []):
-        findings.append(finding('IN-05', 'warning', f'{name} was not compared with the LaTeX document. '
+        findings.append(finding('IN-05', 'warning', f'{name} was not compared with the main document. '
                                 + (data.get('pdf_problem') or 'If it is another version of it, give '
                                    'both files the same name')))
+    findings += _conversion_findings(data)
     for t in data['instruction_like_text']:
         findings.append(finding('IN-08', 'warning', f'{t["file"]}, {_at(t)}, contains '
                                 f'text that looks like an instruction to a computer: "{t["text"]}". '
                                 'It is treated as text and not followed'))
     return findings
+
+
+def _conversion_findings(data):
+    """IN-10: what the conversion of a Word or ODT file has lost."""
+    facts, findings = data.get('converted'), []
+    if not facts:
+        return []
+    severity = 'warning' if 'pdf' in data else 'blocking'  # the pages of the PDF show them
+    advice = ('They are read from the PDF' if 'pdf' in data else
+              'Add a PDF of the same document, where they can be read, or write them again with the '
+              'present equation editor')
+    lost = facts['formulas_in_document'] - facts['formulas_converted']
+    if facts['old_formulas']:
+        after = '; '.join(f'"{t.strip()}"' for t in facts['old_formulas'][:3] if t.strip())
+        findings.append(finding('IN-10', severity, f'Formulas made with an old equation editor, which are only pictures: '
+                                f'{len(facts["old_formulas"])}. {advice}',
+                                technical=f'After the words: {after}' if after else None))
+    if lost > 0:
+        findings.append(finding('IN-10', severity, f'Formulas of the document that were lost in the conversion: '
+                                f'{lost} of {facts["formulas_in_document"]}. {advice}'))
+    if facts['tracked_changes']:
+        findings.append(finding('IN-10', 'warning', 'The document contains tracked changes. It is read as if '
+                                'all of them were accepted'))
+    return findings
+
+
+def _is_source(root, path):
+    """A file of the document, or the text converted from it."""
+    return (Path(root) / SOURCE).resolve() in path.parents or path == (Path(root) / word.CONVERTED).resolve()
 
 
 def check_inventory(root, open_pdf=True):
@@ -369,7 +535,7 @@ def check_inventory(root, open_pdf=True):
     ids = [i['id'] for i in inventory['items']]
     for name in sorted({i for i in ids if ids.count(i) > 1}):
         findings.append(finding('ST-02', 'blocking', f'{name} is used for two items', [name]))
-    located, paged = [], []
+    located, paged, without = [], [], removed(root)
     for item in inventory['items']:
         for place in item['locations']:
             if place['format'] == 'pdf':
@@ -377,7 +543,7 @@ def check_inventory(root, open_pdf=True):
                 continue
             path = (root / place['file']).resolve()
             last = place.get('line_end', place['line_start'])
-            if (root / SOURCE).resolve() not in path.parents or not path.is_file() or \
+            if not _is_source(root, path) or not path.is_file() or place['file'] in without or \
                     last > _text(path).count('\n') + 1:
                 findings.append(finding('IN-07', 'blocking', f'{item["id"]}: the place '
                                         f'{place["file"]}, line {last}, does not exist', [item['id']]))
@@ -415,8 +581,23 @@ def check_inventory(root, open_pdf=True):
                                     f'whether the file "{file["path"]}" was found'))
     if 'pdf' in data:
         findings += _check_pages(data, inventory, paged)
-    findings += _check_differences(inventory, set(ids))
+    if 'converted' in data or format_of(data['main']) == 'markdown':
+        findings += _check_original(data, inventory)
+    findings += _check_differences(inventory, set(ids), kind_of(data['main']))
     return findings
+
+
+def _check_original(data, inventory):
+    """The user must see the name and format of the own file, not those of the converted text."""
+    kind = format_of(data['main'])
+    wrong = {p['document'] for i in inventory['items'] for p in i['locations']
+             if p['format'] != 'pdf' and (p['document'], p['format']) != (data['main'], kind)}
+    entry = next((d for d in inventory['documents'] if d['path'] == data['main']), None)
+    if wrong or entry is None or entry['format'] != kind or not entry['main']:
+        return [finding('IN-07', 'blocking', f'The document of this project is {data["main"]}, of the format '
+                        f'"{kind}"' + (f'. The converted text {word.CONVERTED} belongs only into "file"'
+                                       if 'converted' in data else ''))]
+    return []
 
 
 def _check_pages(data, inventory, paged):
@@ -456,7 +637,7 @@ def _check_pages(data, inventory, paged):
     for number, page in printed.items():
         if number not in places:
             findings.append(finding('IN-06', 'blocking', f'Equation ({number}) on page {page} of the '
-                                    'PDF ' + ('was not compared with the LaTeX document: no item names '
+                                    'PDF ' + ('was not compared with the main document: no item names '
                                               'its place in the PDF' if compared else
                                               'is missing in the inventory')))
         elif page not in {p for p, _ in places[number]}:
@@ -485,15 +666,15 @@ def _gaps(numbers):
                     'document whether these exist: ' + ', '.join(f'({n})' for n in lost[:20]))] if lost else []
 
 
-def _check_differences(inventory, ids):
-    """IN-05: differences between LaTeX and PDF; the user is asked about each of them."""
+def _check_differences(inventory, ids, kind):
+    """IN-05: differences between the main document and a PDF; the user is asked about each of them."""
     findings = []
     for d in inventory['differences']:
         if d['main_item'] not in ids:
             findings.append(finding('ST-01', 'blocking', f'A difference names {d["main_item"]}, which '
                                     'is not in the inventory', [d['main_item']]))
-        findings.append(finding('IN-05', 'warning', f'LaTeX and PDF differ. {d["difference"]}. The '
-                                'LaTeX document is used, and you are asked about it',
+        findings.append(finding('IN-05', 'warning', f'{kind} and PDF differ. {d["difference"]}. The '
+                                f'{kind} document is used, and you are asked about it',
                                 [d['main_item']]))
     return findings
 
@@ -511,7 +692,7 @@ def check_places(root, data):
         if place['format'] == 'pdf':
             return place['page'] <= pages
         path = (root / place['file']).resolve()
-        return (root / SOURCE).resolve() in path.parents and path.is_file() and \
+        return _is_source(root, path) and path.is_file() and \
             place.get('line_end', place['line_start']) <= _text(path).count('\n') + 1
 
     def look(value, name):

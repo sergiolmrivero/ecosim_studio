@@ -10,11 +10,11 @@
     "timestamp": {"type": "string", "format": "date-time"},
     "stage": {"enum": ["intake", "formalize", "check", "approve", "generate_config", "generate_code", "calibrate", "verify", "run_analyse"]},
     "role": {"enum": ["document-reader", "model-reviewer", "code-generator", "verifier", "calibrator"]},
-    "document_format": {"enum": ["latex", "pdf", "docx", "odt"]},
+    "document_format": {"enum": ["latex", "markdown", "pdf", "docx", "odt"]},
     "confidence": {"enum": ["high", "medium", "low"]},
     "location": {
       "type": "object",
-      "description": "Place of an item in a document. LaTeX (and converted Word/ODT) items need file and line; PDF items need page.",
+      "description": "Place of an item in a document. LaTeX, Markdown and converted Word/ODT items need file and line; PDF items need page.",
       "properties": {
         "document": {"type": "string", "description": "Path relative to the project, e.g. docs/source/model.tex"},
         "format": {"$ref": "#/$defs/document_format"},

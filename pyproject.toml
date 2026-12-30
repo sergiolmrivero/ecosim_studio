@@ -76,6 +76,7 @@ include-package-data = true
 [tool.setuptools.package-data]
 ecosim_studio = [
     "static/*",
+    "static/i18n/*",
     "static/vendor/katex/*",
     "static/vendor/katex/fonts/*",
     "codegen_templates.json",

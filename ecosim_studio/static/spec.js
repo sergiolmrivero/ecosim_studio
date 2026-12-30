@@ -4,13 +4,14 @@
  */
 (function () {
   'use strict';
+  const { say } = window.I18n;
   const { h, api, toast, fail, S, projectUrl, promptDialog, select } = window.Studio;
   const $ = (sel, root = document) => root.querySelector(sel);
-  const STATES = { pending: ['○', 'not started'], running: ['…', 'working'], needs_user: ['!', 'waits for you'],
-    done: ['✓', 'done'], stale: ['↻', 'out of date'], failed: ['✗', 'failed'], cancelled: ['–', 'cancelled'] };
-  const PARTS = { equations: 'Equations', variables: 'Variables and parameters', agents: 'Economic agents',
-    markets: 'Markets', transactions: 'Payments', phases: 'Order of events' };
-  const STATUS = { read: 'read', inferred: 'supplied by Claude', confirmed: 'confirmed', decided: 'decided by you' };
+  const STATES = { pending: [say('○'), say('not started')], running: ['…', say('working')], needs_user: ['!', say('waits for you')],
+    done: ['✓', say('done')], stale: [say('↻'), say('out of date')], failed: ['✗', say('failed')], cancelled: ['–', say('cancelled')] };
+  const PARTS = { equations: say('Equations'), variables: say('Variables and parameters'), agents: say('Economic agents'),
+    markets: say('Markets'), transactions: say('Payments'), phases: say('Order of events') };
+  const STATUS = { read: say('read'), inferred: say('supplied by Claude'), confirmed: say('confirmed'), decided: say('decided by you') };
   const T = { flow: null, spec: null, report: null, inventory: null, events: [], source: null, project: null,
     filter: 'all', order: 'file', item: null, details: false };
   const TABS = {};  // drawing functions of the other files
@@ -19,7 +20,7 @@
   /** Runs fn when the name of the person is known: decisions are recorded with it. */
   async function named(fn) {
     if (!userName()) {
-      const name = await promptDialog('Who decides?', 'Your name. It is recorded with your decisions', '');
+      const name = await promptDialog(say('Who decides?'), say('Your name. It is recorded with your decisions'), '');
       if (!name) return null;
       localStorage.setItem('studio.user', name);
     }
@@ -51,7 +52,7 @@
     try {
       window.katex.render(String(latex).replace(/\\label\{[^}]*\}/g, '').trim(), node, { displayMode: block, throwOnError: true, trust: false, maxExpand: 200, macros });
     } catch (e) {
-      node.replaceChildren(h('code', { text: latex }), h('div', { class: 'muted small', text: 'This formula cannot be drawn; its LaTeX text is shown.' }));
+      node.replaceChildren(h('code', { text: latex }), h('div', { class: 'muted small', text: say('This formula cannot be drawn; its LaTeX text is shown.') }));
     }
     return node;
   }
@@ -77,6 +78,7 @@
     source.onopen = () => { T.lost = false; renderProgress(); };
     source.onmessage = (message) => {
       const event = JSON.parse(message.data);
+      event.text = window.I18n.server(event.text);
       T.events.push(event);
       if (event.kind === 'end') { stopListening(); load().catch(fail); } else renderProgress();
     };
@@ -109,27 +111,36 @@
     const first = T.events[0] || {}, count = last('count'), text = last('text');
     const limit = ((T.flow && T.flow.budget) || {}).limit_usd || 5;
     const group = [...T.events].reverse().find((e) => e.group);
-    const title = [T.flow && first.stage ? T.flow.labels[first.stage] : 'Work', group && group.group].filter(Boolean).join(' · ')
-      + (count ? ` · ${count.done} of ${count.of}` : '');
+    const title = [T.flow && first.stage ? T.flow.labels[first.stage] : say('Work'), group && window.I18n.server(group.group)].filter(Boolean).join(' · ')
+      + (count ? ` · ${say`${count.done} of ${count.of}`}` : '');
     const list = T.details ? h('ul', { class: 'spec-events' }, T.events.filter((e) => e.text).slice(-40)
       .map((e) => h('li', { class: `event-${e.kind}`, text: e.text.slice(0, 400) }))) : null;
     box.replaceChildren(...[h('div', { class: 'job-line' }, h('strong', { text: title }),
-      h('span', { class: 'job-text', role: 'status', text: T.lost ? 'The connection to EcoSimStudio was lost; trying again. The work goes on.' : (text ? text.text.slice(0, 160) : 'Starting') }),
-      h('span', { class: 'muted small nowrap', text: `Estimated cost ${spent().toFixed(2)} of ${limit.toFixed(2)} USD` }),
-      button(T.details ? 'Less' : 'Details', () => { T.details = !T.details; renderProgress(); }, 'ghost small', { 'aria-expanded': String(!!T.details) }),
-      button('Cancel', cancel, 'ghost small danger')), list].filter(Boolean));
+      h('span', { class: 'job-text', role: 'status', text: T.lost ? say('The connection to EcoSimStudio was lost; trying again. The work goes on.') : (text ? text.text.slice(0, 160) : say('Starting')) }),
+      h('span', { class: 'muted small nowrap', text: say`Estimated cost ${window.I18n.number(spent(), 2)} of ${window.I18n.number(limit, 2)} USD` }),
+      button(T.details ? say('Less') : say('Details'), () => { T.details = !T.details; renderProgress(); }, 'ghost small', { 'aria-expanded': String(!!T.details) }),
+      button(say('Cancel'), cancel, 'ghost small danger')), list].filter(Boolean));
     if (list) list.scrollTop = list.scrollHeight;
   }
   async function cancel() {
     try {
       await post(`/jobs/${T.job}/cancel`, {});
-      toast('Cancelled. What was finished is kept');
+      toast(say('Cancelled. What was finished is kept'));
       await load();
     } catch (e) { fail(e); }
   }
 
   // actions ----------------------------------------------------------------
+  // the server refuses these without a key; the calibration needs Claude only sometimes
+  const WITH_CLAUDE = ['intake', 'formalize', 'check', 'generate_code', 'verify', 'run_analyse'];
+  const inPlan = (stage) => stage === 'calibrate' || WITH_CLAUDE.includes(stage);
   async function start(stage, more) {
+    const plan = window.Studio.usesPlan();
+    if ((T.flow.asks_key && WITH_CLAUDE.includes(stage)) || (plan && inPlan(stage))) {
+      const ready = await window.Studio.askKey();
+      await load().catch(fail);  // the next step may look different now
+      if (!ready) return;
+    }
     try {
       const job = await post('/jobs', { stage, more_attempts: !!more });
       T.events = [];
@@ -149,9 +160,9 @@
     for (const file of files) {
       const url = projectUrl(`/documents?name=${encodeURIComponent(file.name)}`);
       const response = await fetch(url, { method: 'POST', body: file, headers: { 'X-Studio-Token': window.Studio.token } });
-      const data = await response.json().catch(() => ({ error: response.statusText }));
+      const data = window.I18n.localize(await response.json().catch(() => ({ error: response.statusText })));
       if (!response.ok) { fail(new Error(data.error)); break; }
-      toast(`Added: ${data.files.join(', ')}`);
+      toast(say`Added: ${data.files.join(', ')}`);
     }
     await load();
   }
@@ -163,8 +174,8 @@
   function findingList(findings) {
     if (!findings || !findings.length) return null;
     return h('ul', { class: 'spec-findings' }, findings.map((f) => h('li', { class: f.severity },
-      h('strong', { text: f.severity === 'blocking' ? '✗ Must be solved: ' : '! Please note: ' }), f.message,
-      f.technical ? h('details', {}, h('summary', { text: `Technical details (${f.code})` }), h('pre', { class: 'log', text: f.technical })) : null)));
+      h('strong', { text: f.severity === 'blocking' ? say('✗ Must be solved: ') : say('! Please note: ') }), f.message,
+      f.technical ? h('details', {}, h('summary', { text: say`Technical details (${f.code})` }), h('pre', { class: 'log', text: f.technical })) : null)));
   }
 
   function steps() {
@@ -178,64 +189,72 @@
 
   // the calculated steady state, before the user accepts it
   function steadyTable(values) {
-    const number = (v) => (v.type === 'constant' ? Number(v.value).toLocaleString('en', { maximumSignificantDigits: 7 })
+    const number = (v) => (v.type === 'constant' ? Number(v.value).toLocaleString(window.I18n.language, { maximumSignificantDigits: 7 })
       : `drawn: ${v.dist.distribution} (${Object.entries(v.dist.parameters).map(([k, x]) => `${k} ${Number(x).toPrecision(5)}`).join(', ')})`);
     const meaning = (id) => { const v = T.spec && T.spec.state && T.spec.spec.variables.find((x) => x.id === id); return v ? `${v.description} (${v.unit})` : id; };
-    return h('details', { open: true }, h('summary', { text: 'Show the values' }), h('table', { class: 'data' },
-      h('thead', {}, h('tr', {}, ['Variable', 'Steady state', 'In the document'].map((t) => h('th', { text: t })))),
+    return h('details', { open: true }, h('summary', { text: say('Show the values') }), h('table', { class: 'data' },
+      h('thead', {}, h('tr', {}, [say('Variable'), say('Steady state'), say('In the document')].map((t) => h('th', { text: t })))),
       h('tbody', {}, values.map((v) => h('tr', {}, h('td', { text: meaning(v.variable) }), h('td', { text: number(v.value) }),
         h('td', { text: v.document_value === undefined ? '' : String(v.document_value) }))))));
   }
   function nextCard() {
     const { flow } = T;
     const stage = flow.next;
-    if (!stage) return card('All steps are done', h('p', { text: 'Results are on the Execution and Dashboard tabs.' }));
+    if (!stage) return card(say('All steps are done'), h('p', { text: say('Results are on the Execution and Dashboard tabs.') }));
     const entry = flow.stages.find((s) => s.stage === stage);
     const details = flow.details[stage] || {};
+    const said = details.original || details.message || '';  // in English: the shown text may be translated
     const body = [];
     if (flow.lock && flow.lock.mode === 'claude_code') {
-      body.push(h('p', { text: `This project is open in Claude Code since ${flow.lock.since}. You can read here, but not change.` }),
-        button('Take over here', () => {
-          if (window.confirm('End the work in Claude Code? Unfinished work of its current step is started again.')) act(post('/workflow/release', {}));
-        }, 'ghost'));
-      return card('Open in Claude Code', ...body);
+      body.push(h('p', { text: say`This project is open in Claude Code since ${flow.lock.since}. You can read here, but not change.` }),
+        button(say('Take over here'), () => {
+          if (window.confirm(say('End the work in Claude Code? Unfinished work of its current step is started again.'))) act(post('/workflow/release', {}));
+        }, 'ghost'), button(say('Update this page'), () => load().catch(fail), 'ghost'));
+      return card(say('Open in Claude Code'), ...body);
     }
     if (!flow.job && stage !== 'approve' && entry.state !== 'pending' && details.message) body.push(h('p', { class: 'spec-message', text: details.message }));
     if (!flow.job && stage !== 'approve') body.push(findingList(details.findings));
-    (details.findings || []).filter((f) => f.code === 'IN-01').forEach((f) => body.push(
-      button('Continue without this file', () => named(() => act(post('/approvals', { action: 'missing_file', content: f.message, name: userName() }))), 'ghost')));
+    (details.findings || []).filter((f) => ['IN-01', 'IN-10'].includes(f.code) && f.severity === 'blocking').forEach((f) => body.push(
+      button(f.code === 'IN-10' ? say('Continue without these formulas') : say('Continue without this file'), () => named(() => act(post('/approvals', { action: 'missing_file', content: f.original || f.message, name: userName() }))), 'ghost')));
     flow.approvals_needed.forEach((need) => body.push(h('div', { class: 'spec-permission' }, h('p', { text: need.text }),
-      need.action === 'calibration' ? h('details', {}, h('summary', { text: 'Show the values and sources' }), h('pre', { class: 'log', text: JSON.stringify(need.content.routines, null, 2) })) : null,
+      need.action === 'calibration' ? h('details', {}, h('summary', { text: say('Show the values and sources') }), h('pre', { class: 'log', text: JSON.stringify(need.content.routines, null, 2) })) : null,
       need.action === 'calibration_result' ? steadyTable(need.values) : null,
       (need.notes || []).map((n) => h('p', { class: 'warn-inline', text: `! ${n}` })),
-      button(need.action === 'calibration_result' ? 'Accept' : 'Allow', () => named(() => act(post('/approvals', { action: need.action, content: need.content, name: userName() }), 'Recorded'))))));
-    if (stage === 'approve') body.push(h('p', { text: 'Read the specification, confirm its items and approve it.' }), S.tab === 'spec' ? null : button('Open the specification', () => window.Studio.switchTab('spec')));
-    else if (!flow.files.length && stage === 'intake') body.push(h('p', { text: 'Add your model document first.' }));
-    else if (flow.drift.length) body.push(h('p', { text: 'First choose which version of the changed files is right.' }));
-    else if (flow.conflicts.length && stage === 'generate_code') body.push(button('Compare the versions', () => window.Studio.switchTab('code')));
-    else if (hasQuestions() && stage === 'check') body.push(button('Answer the questions', () => {
+      button(need.action === 'calibration_result' ? say('Accept') : say('Allow'), () => named(() => act(post('/approvals', { action: need.action, content: need.content, name: userName() }), say('Recorded')))))));
+    if (stage === 'approve') body.push(h('p', { text: say('Read the specification, confirm its items and approve it.') }), S.tab === 'spec' ? null : button(say('Open the specification'), () => window.Studio.switchTab('spec')));
+    else if (!flow.files.length && stage === 'intake') body.push(h('p', { text: say('Add your model document first.') }));
+    else if (flow.drift.length) body.push(h('p', { text: say('First choose which version of the changed files is right.') }));
+    else if (flow.conflicts.length && stage === 'generate_code') body.push(button(say('Compare the versions'), () => window.Studio.switchTab('code')));
+    else if (hasQuestions() && stage === 'check') body.push(button(say('Answer the questions'), () => {
       window.Studio.switchTab('spec');
       const box = $('.spec-question');
       if (box) box.scrollIntoView({ behavior: 'smooth' });
     }));
+    else if (!flow.job && window.Studio.usesPlan() && inPlan(stage)) body.push(
+      h('p', { text: say('You use your Claude plan, so this step is done in Claude Code. The result appears here.') }),
+      button(say('Show what to do'), access), button(say('Update this page'), () => load().catch(fail), 'ghost'),
+      flow.details[stage] && /^Three attempts/.test(said) ? h('p', { class: 'muted small', text: say('Ask Claude Code to allow three more attempts.') }) : null);
     else if (!flow.job) {
-      if (/budget of this project is used up|budget is used up/.test(details.message || '')) body.push(raiseBudget());
+      if (/budget of this project is used up|budget is used up/.test(said)) body.push(raiseBudget());
       if (flow.claude_problem) body.push(h('p', { class: 'warn-inline', text: flow.claude_problem }));
+      if (flow.asks_key || /^Claude refused the key/.test(said)) body.push(button(say('Set up Claude'), access, 'ghost'));
       const again = entry.state !== 'pending';
-      const hopeless = /^Three attempts/.test(details.message || '');
-      body.push(button(hopeless ? 'Allow three more attempts' : `${again ? 'Continue' : 'Start'}: ${flow.labels[stage]}`,
+      const hopeless = /^Three attempts/.test(said);
+      body.push(button(hopeless ? say('Allow three more attempts') : `${again ? say('Continue') : say('Start')}: ${flow.labels[stage]}`,
         () => (flow.consent_given || !['intake', 'formalize', 'check', 'generate_code', 'calibrate', 'verify', 'run_analyse'].includes(stage)
           ? start(stage, hopeless) : askConsent(stage))));
     }
-    else body.push(h('p', { text: 'Claude is working on this step. You can close this page; the work continues.' }));
-    return card(`${flow.job ? 'Now' : 'Next'}: ${flow.labels[stage]}`, ...body);
+    else body.push(h('p', { text: say('Claude is working on this step. You can close this page; the work continues.') }));
+    return card(`${flow.job ? say('Now') : say('Next')}: ${flow.labels[stage]}`, ...body);
   }
+
+  const access = async () => { await window.Studio.askKey(); await load().catch(fail); };
 
   function raiseBudget() {
     const budget = T.flow.budget || {};
     const field = h('input', { type: 'number', min: '0.01', step: 'any', value: Math.ceil((budget.estimated_spent_usd || 0) + 5) });
-    return h('div', { class: 'spec-row' }, h('span', { text: `Used so far: about ${(budget.estimated_spent_usd || 0).toFixed(2)} of ${(budget.limit_usd || 5).toFixed(2)} USD.` }),
-      h('label', {}, 'New budget in USD ', field), button('Raise the budget', () => act(post('/workflow/options', { budget: Number(field.value) }), 'Budget saved'), 'ghost'));
+    return h('div', { class: 'spec-row' }, h('span', { text: say`Used so far: about ${window.I18n.number(budget.estimated_spent_usd || 0, 2)} of ${window.I18n.number(budget.limit_usd || 5, 2)} USD.` }),
+      h('label', {}, say('New budget in USD '), field), button(say('Raise the budget'), () => act(post('/workflow/options', { budget: Number(field.value) }), say('Budget saved')), 'ghost'));
   }
   const hasQuestions = () => !!(T.spec && T.spec.state && T.spec.spec.issues.some((i) => i.status === 'open' && i.blocking));
 
@@ -244,7 +263,7 @@
   }
   function showConsent(stage) {
     const dlg = $('#dlg-consent');
-    $('#consent-text').textContent = T.flow.consent_text;
+    $('#consent-text').textContent = window.I18n.server(T.flow.consent_text);
     const budget = $('#consent-budget');
     budget.value = (T.flow.budget && T.flow.budget.limit_usd) || 5;
     dlg.returnValue = '';
@@ -268,13 +287,13 @@
     const picks = drift.map((d, n) => {
       const radio = (value, label) => h('label', { class: 'group' }, h('input', { type: 'radio', name: `drift-${n}`, value, disabled: value === 'file' && !d.path }), label);
       return h('li', {}, h('p', { text: d.path ? `${d.file}: ${d.place}` : d.text }),
-        h('div', { class: 'spec-row' }, radio('specification', `Keep the specification: ${shown(d.known)}`), radio('file', `Take the file: ${shown(d.found)}`)));
+        h('div', { class: 'spec-row' }, radio('specification', say`Keep the specification: ${shown(d.known)}`), radio('file', say`Take the file: ${shown(d.found)}`)));
     });
-    const box = card('Model files were changed outside EcoSimStudio', h('p', { text: 'Which version is right? Nothing is used before you choose.' }), h('ul', {}, picks),
-      button('Save my choices', () => {
+    const box = card(say('Model files were changed outside EcoSimStudio'), h('p', { text: say('Which version is right? Nothing is used before you choose.') }), h('ul', {}, picks),
+      button(say('Save my choices'), () => {
         const take = drift.map((d, n) => (box.querySelector(`input[name="drift-${n}"]:checked`) || {}).value);
-        if (take.includes(undefined)) { toast('Choose a version for each entry', true); return; }
-        named(async () => { if (await act(post('/drift', { take, name: userName() }), 'Saved')) window.Studio.reloadFiles().catch(fail); });
+        if (take.includes(undefined)) { toast(say('Choose a version for each entry'), true); return; }
+        named(async () => { if (await act(post('/drift', { take, name: userName() }), say('Saved'))) window.Studio.reloadFiles().catch(fail); });
       }));
     box.classList.add('spec-attention');
     return box;
@@ -284,58 +303,60 @@
   const header = () => [steps(), driftCard(), nextCard()].filter(Boolean);
 
   function place(location) {
-    if (location.line_start) return `line ${location.line_start}`;
+    if (location.line_start) return say`line ${location.line_start}`;
     return `p. ${location.page}` + (location.equation_number ? ` (${location.equation_number.replace(/[()]/g, '')})` : '');
   }
 
   function settingsCard() {
     const { prices } = T.flow.models;
-    const name = h('input', { id: 'spec-user', value: userName(), placeholder: 'Your name' });
+    const name = h('input', { id: 'spec-user', value: userName(), placeholder: say('Your name') });
     name.addEventListener('change', () => localStorage.setItem('studio.user', name.value.trim()));
     const budget = (T.flow.budget || {});
     const limit = h('input', { type: 'number', min: '0.1', step: 'any', value: budget.limit_usd || 5 });
-    limit.addEventListener('change', () => act(post('/workflow/options', { budget: Number(limit.value) }), 'Budget saved'));
-    const model = h('select', {}, T.flow.models.choices.map((m) => h('option', { value: m.id, text: `${m.label}: ${m.note}`, selected: m.id === T.flow.model })));
-    model.addEventListener('change', () => act(post('/workflow/options', { model: model.value }), 'Model saved'));
-    return card('Settings', h('div', { class: 'spec-row' }, h('label', {}, 'Your name ', name),
-      h('label', {}, 'Budget in USD ', limit), h('label', {}, 'Claude model ', model)),
-    h('p', { class: 'muted small', text: `Used so far (estimate): ${(budget.estimated_spent_usd || 0).toFixed(2)} USD. The exact amount is in your Anthropic account. Estimates use the prices of ${prices.checked}.` }));
+    limit.addEventListener('change', () => act(post('/workflow/options', { budget: Number(limit.value) }), say('Budget saved')));
+    const model = h('select', {}, T.flow.models.choices.map((m) => h('option', { value: m.id, text: `${m.label}: ${window.I18n.server(m.note)}`, selected: m.id === T.flow.model })));
+    model.addEventListener('change', () => act(post('/workflow/options', { model: model.value }), say('Model saved')));
+    return card(say('Settings'), h('div', { class: 'spec-row' }, h('label', {}, say('Your name '), name),
+      h('label', {}, say('Budget in USD '), limit), h('label', {}, say('Claude model '), model)),
+    h('p', { class: 'muted small', text: say`Used so far (estimate): ${window.I18n.number(budget.estimated_spent_usd || 0, 2)} USD. The exact amount is in your Anthropic account. Estimates use the prices of ${prices.checked}.` }));
   }
 
   function questionCard(issue, number, total) {
     const name = `question-${issue.id}`;
-    const other = h('input', { placeholder: 'Your own answer', 'aria-label': 'Your own answer' });
+    const other = h('input', { placeholder: say('Your own answer'), 'aria-label': say('Your own answer') });
     const recommended = issue.options.find((o) => o.recommended);
     const choice = (id, label, more) => h('label', { class: 'spec-option' },
       h('input', { type: 'radio', name, value: id, checked: !!recommended && recommended.id === id }), h('span', {}, label, more));
     const box = h('div', { class: 'card spec-question' },
-      h('p', { class: 'muted small', text: `Question ${number} of ${total}${issue.blocking ? ', must be answered' : ''}` }),
+      h('p', { class: 'muted small', text: say`Question ${number} of ${total}${issue.blocking ? say(', must be answered') : ''}` }),
       h('h4', {}, rich(issue.question)),
       T.spec.spec.equations.filter((e) => issue.items.includes(e.id)).map((e) => h('div', { class: 'spec-evidence' },
-        h('p', { class: 'muted small', text: `${e.name}${(e.provenance.locations || []).length ? `, in your document ${place(e.provenance.locations[0])}` : ''}` }), tex(e.source_latex || e.latex))),
+        h('p', { class: 'muted small', text: `${e.name}${(e.provenance.locations || []).length ? say`, in your document ${place(e.provenance.locations[0])}` : ''}` }), tex(e.source_latex || e.latex))),
       issue.evidence ? h('p', {}, rich(issue.evidence)) : null,
-      issue.options.map((o) => choice(o.id, h('span', {}, rich(o.label), o.recommended ? ' (recommended)' : ''),
+      issue.options.map((o) => choice(o.id, h('span', {}, rich(o.label), o.recommended ? say(' (recommended)') : ''),
         [o.consequence ? h('div', { class: 'muted small' }, rich(o.consequence)) : null, o.latex ? tex(o.latex) : null])),
-      choice('other', 'Something else: ', other),
-      button('Decide', () => {
+      choice('other', say('Something else: '), other),
+      button(say('Decide'), () => {
         const picked = box.querySelector(`input[name="${name}"]:checked`);
-        if (!picked) { toast('Choose an answer', true); return; }
-        named(() => act(post(`/spec/issues/${encodeURIComponent(issue.id)}/decision`, { option: picked.value, text: other.value, name: userName() }), 'Decision recorded'));
-      }), button('Later', () => { T.later = [...(T.later || []), issue.id]; render(); }, 'ghost'));
+        if (!picked) { toast(say('Choose an answer'), true); return; }
+        named(() => act(post(`/spec/issues/${encodeURIComponent(issue.id)}/decision`, { option: picked.value, text: other.value, name: userName() }), say('Decision recorded')));
+      }), button(say('Later'), () => { T.later = [...(T.later || []), issue.id]; render(); }, 'ghost'));
     return box;
   }
 
+  const INITIAL = { computed: say('computed'), calibrated: say('from the calibration') };
+  const MATCHING = { random: say('random matching'), partner_switching: say('matching with a change of partner for a better offer'), best_price: say('matching by the best price') };
   function describe(part, item) {
     if (part === 'equations') return h('div', {}, tex(item.latex),
-      item.source_latex ? h('div', { class: 'muted small' }, 'In the document: ', tex(item.source_latex, false)) : null);
+      item.source_latex ? h('div', { class: 'muted small' }, say('In the document: '), tex(item.source_latex, false)) : null);
     if (part === 'variables') {
       const v = item.initial;
-      const own = v.override ? `, your own value ${v.override.value.value ?? v.override.value.dist.distribution}` : '';
-      return h('span', {}, tex(item.symbol, false), ` ${item.description} [${item.unit}], ${v.type === 'constant' ? `starts at ${v.value}` : v.type === 'distribution' ? `starts from a ${v.dist.distribution} distribution` : v.type}${own}`);
+      const own = v.override ? say`, your own value ${v.override.value.value ?? v.override.value.dist.distribution}` : '';
+      return h('span', {}, tex(item.symbol, false), ` ${item.description} [${item.unit}], ${v.type === 'constant' ? say`starts at ${v.value}` : v.type === 'distribution' ? say`starts from a ${v.dist.distribution} distribution` : INITIAL[v.type] || v.type}${own}`);
     }
     if (part === 'phases') return `${item.order}. ${item.actors.join(', ')}: ${item.actions.map((a) => a.ref || a.note || a.uses).join(', ')}`;
     if (part === 'transactions') return `${item.label}: ${item.payer.join(', ')} → ${item.receiver.join(', ')}, ${item.amount}`;
-    if (part === 'markets') return `buyers: ${item.demand_side.join(', ')}; sellers: ${item.supply_side.join(', ')}; ${item.matching.rule} matching`;
+    if (part === 'markets') return say`buyers: ${item.demand_side.join(', ')}; sellers: ${item.supply_side.join(', ')}; ${MATCHING[item.matching.rule]}`;
     return `${item.population ? item.population.value : ''} ${item.role || ''}`;
   }
 
@@ -346,18 +367,18 @@
   }
   const editorOf = (key) => (T.editing && T.editing.key === key ? T.editing.node : null);
   function editItem(part, item) {
-    const area = h('textarea', { class: 'json-editor', rows: 14, 'aria-label': `Content of ${item.id}` });
+    const area = h('textarea', { class: 'json-editor', rows: 14, 'aria-label': say`Content of ${item.id}` });
     area.value = JSON.stringify(item, null, 2);
-    openEditor(`spec:${item.id}`, h('div', {}, area, h('div', { class: 'spec-row' }, button('Save', async () => {
+    openEditor(`spec:${item.id}`, h('div', {}, area, h('div', { class: 'spec-row' }, button(say('Save'), async () => {
       let changed;
-      try { changed = JSON.parse(area.value); } catch (e) { fail(new Error(`This is not valid JSON: ${e.message}`)); return; }
+      try { changed = JSON.parse(area.value); } catch (e) { fail(new Error(say`This is not valid JSON: ${e.message}`)); return; }
       try {
         await api('PUT', projectUrl(`/spec/items/${part}/${encodeURIComponent(item.id)}`), { before: item, item: changed });
-        toast('Saved');
+        toast(say('Saved'));
         T.editing = null;
         await load();
       } catch (e) { fail(e); }
-    }), button('Do not change', () => openEditor(null), 'ghost'))));
+    }), button(say('Do not change'), () => openEditor(null), 'ghost'))));
     area.focus();
   }
 
@@ -373,24 +394,24 @@
   function itemTable(part, label) {
     const all = T.spec.spec[part], items = shownItems(part), waiting = all.filter(waits);
     return h('details', { class: 'spec-part', open: T.open === part },
-      h('summary', { on: { click: () => { T.open = T.open === part ? null : part; } } }, `${label}: ${items.length === all.length ? all.length : `${items.length} of ${all.length}`} `,
-        waiting.length ? h('span', { class: 'badge', text: `${waiting.length} not confirmed` }) : null),
+      h('summary', { on: { click: () => { T.open = T.open === part ? null : part; } } }, `${label}: ${items.length === all.length ? all.length : say`${items.length} of ${all.length}`} `,
+        waiting.length ? h('span', { class: 'badge', text: say`${waiting.length} not confirmed` }) : null),
       h('table', { class: 'data' }, h('tbody', {}, items.map((i) => {
         const cell = h('td', {}, editorOf(`spec:${i.id}`) || describe(part, i), i.provenance.note ? h('p', { class: 'muted small', text: i.provenance.note }) : null);
         const from = i.provenance.locations || [];
         return h('tr', { id: `item-${part}-${i.id}`, class: T.opened === i.id ? 'active' : '' }, h('td', {}, h('strong', { text: i.name || i.id }), i.name ? h('div', { class: 'muted small', text: i.id }) : null,
           from.length ? h('div', { class: 'muted small', text: place(from[0]) }) : null), cell,
-        h('td', { class: 'nowrap' }, (waits(i) ? '! ' : '✓ ') + STATUS[i.provenance.status] + (i.provenance.confidence === 'low' ? ', with doubt' : '')),
-        h('td', { class: 'nowrap' }, waits(i) ? button('Confirm', () => named(() => act(post('/spec/confirm', { items: [i.id], name: userName() }))), 'ghost small') : null,
-          button('Edit', () => (part === 'equations' ? editEquation(i) : editItem(part, i)), 'ghost small'),
-          part === 'equations' && S.info.code.length ? button('Code', () => window.SpecTab.showCode(i.id), 'ghost small') : null));
+        h('td', { class: 'nowrap' }, (waits(i) ? '! ' : '✓ ') + STATUS[i.provenance.status] + (i.provenance.confidence === 'low' ? say(', with doubt') : '')),
+        h('td', { class: 'nowrap' }, waits(i) ? button(say('Confirm'), () => named(() => act(post('/spec/confirm', { items: [i.id], name: userName() }))), 'ghost small') : null,
+          button(say('Edit'), () => (part === 'equations' ? editEquation(i) : editItem(part, i)), 'ghost small'),
+          part === 'equations' && S.info.code.length ? button(say('Code'), () => window.SpecTab.showCode(i.id), 'ghost small') : null));
       }))));
   }
   /** An input of an equation in words: name in the code, symbol, meaning and period. */
   function inputLine(i) {
     const v = T.spec.spec.variables.find((x) => x.id === i.variable);
-    return h('li', {}, h('code', { text: i.name }), ' = ', v ? tex(v.symbol, false) : 'random number',
-      v ? ` ${v.description}${i.lag ? `, ${i.lag} period${i.lag > 1 ? 's' : ''} ago` : ''}${i.over ? `, sum over ${i.over}` : ''}` : '');
+    return h('li', {}, h('code', { text: i.name }), ' = ', v ? tex(v.symbol, false) : say('random number'),
+      v ? ` ${v.description}${i.lag ? `, ${i.lag} period${i.lag > 1 ? 's' : ''} ago` : ''}${i.over ? say`, sum over ${i.over}` : ''}` : '');
   }
   function editEquation(item) {
     openEditor(`spec:${item.id}`, TABS.editor({ equation: item, latex: item.latex, close: () => openEditor(null), technical: () => editItem('equations', item),
@@ -412,32 +433,32 @@
     const open = T.spec.spec.issues.filter((i) => i.status === 'open');
     const now = open.filter((i) => !(T.later || []).includes(i.id));
     if (!open.length) return [];
-    return [h('div', {}, h('h2', { text: 'Questions' }), now.map((q) => questionCard(q, open.indexOf(q) + 1, open.length)),
-      now.length < open.length ? button(`Show the ${open.length - now.length} postponed`, () => { T.later = []; render(); }, 'ghost') : null)];
+    return [h('div', {}, h('h2', { text: say('Questions') }), now.map((q) => questionCard(q, open.indexOf(q) + 1, open.length)),
+      now.length < open.length ? button(say`Show the ${open.length - now.length} postponed`, () => { T.later = []; render(); }, 'ghost') : null)];
   }
 
   function specCards() {
-    if (!T.spec || !T.spec.state) return T.spec ? [card('Specification', findingList(T.spec.findings))] : [];
+    if (!T.spec || !T.spec.state) return T.spec ? [card(say('Specification'), findingList(T.spec.findings))] : [];
     const { spec } = T.spec;
     const decided = spec.issues.filter((i) => i.status !== 'open');
     const blocked = T.spec.obstacles.length + T.spec.findings.filter((f) => f.severity === 'blocking').length;
     const approved = T.spec.state === 'approved';
     return [
-      card(`Specification: ${spec.metadata.name}`,
-        h('p', { text: approved ? `✓ Approved by ${spec.approval.approved_by}` : T.spec.approved_before ? `Draft. New or changed since the last approval: ${T.spec.to_approve.length}` : 'Draft, not approved yet.' }),
+      card(say`Specification: ${spec.metadata.name}`,
+        h('p', { text: approved ? say`✓ Approved by ${spec.approval.approved_by}` : T.spec.approved_before ? say`Draft. New or changed since the last approval: ${T.spec.to_approve.length}` : say('Draft, not approved yet.') }),
         findingList(T.spec.findings), h('div', { class: 'spec-row' },
-          h('label', {}, 'Show ', select([['all', 'everything'], ['open', 'not confirmed'], ['inferred', 'supplied by Claude'], ['doubt', 'read with doubt']], T.filter, (v) => { T.filter = v; render(); })),
-          h('label', {}, 'Order ', select([['file', 'as in the model'], ['name', 'by name'], ['state', 'not confirmed first']], T.order, (v) => { T.order = v; render(); }))),
+          h('label', {}, say('Show '), select([['all', say('everything')], ['open', say('not confirmed')], ['inferred', say('supplied by Claude')], ['doubt', say('read with doubt')]], T.filter, (v) => { T.filter = v; render(); })),
+          h('label', {}, say('Order '), select([['file', say('as in the model')], ['name', say('by name')], ['state', say('not confirmed first')]], T.order, (v) => { T.order = v; render(); }))),
         Object.entries(PARTS).map(([part, label]) => itemTable(part, label)),
-        decided.length ? h('details', {}, h('summary', { text: `Decisions: ${decided.length}` }), h('ul', {}, decided.map((i) => h('li', {},
-          `${i.question} → ${i.decision.option === 'other' ? i.decision.text : (i.options.find((o) => o.id === i.decision.option) || {}).label} (${i.decision.decided_by})`)))) : null,
+        decided.length ? h('details', {}, h('summary', { text: say`Decisions: ${decided.length}` }), h('ul', {}, decided.map((i) => h('li', {},
+          say`${i.question} → ${i.decision.option === 'other' ? i.decision.text : (i.options.find((o) => o.id === i.decision.option) || {}).label} (${i.decision.decided_by})`)))) : null,
         approved ? null : h('div', { class: 'spec-row' },
-          button('Confirm all items read without doubt', () => {
-            if (window.confirm('You have compared the items with your document?')) named(() => act(post('/spec/confirm', { items: null, name: userName() }), 'Confirmed'));
+          button(say('Confirm all items read without doubt'), () => {
+            if (window.confirm(say('You have compared the items with your document?'))) named(() => act(post('/spec/confirm', { items: null, name: userName() }), say('Confirmed')));
           }, 'ghost'),
-          button('Approve…', askApproval, 'primary',
+          button(say('Approve…'), askApproval, 'primary',
             { disabled: blocked > 0 || T.flow.next !== 'approve' }),
-          blocked ? h('span', { class: 'muted small', text: `Still to settle (${blocked}), for example: ${(T.spec.obstacles[0] || T.spec.findings.find((f) => f.severity === 'blocking')).message}` }) : null)),
+          blocked ? h('span', { class: 'muted small', text: say`Still to settle (${blocked}), for example: ${(T.spec.obstacles[0] || T.spec.findings.find((f) => f.severity === 'blocking')).message}` }) : null)),
     ];
   }
 
@@ -449,16 +470,16 @@
     const list = (title, texts) => (texts.length ? h('details', { open: texts.length < 6 }, h('summary', { text: `${title}: ${texts.length}` }), h('ul', { class: 'small' }, texts.map((t) => h('li', {}, t)))) : null);
     $('#approve-summary').replaceChildren(...[
       h('p', { text: Object.entries(PARTS).map(([p, name]) => `${name}: ${spec[p].length}`).join('; ') }),
-      list('Your decisions', spec.issues.filter((i) => i.decision).map((i) => `${i.question} → ${i.decision.option === 'other' ? i.decision.text : (i.options.find((o) => o.id === i.decision.option) || {}).label}`)),
-      list('Not in the document, supplied by Claude and confirmed by you', supplied.map(label)),
-      T.spec.approved_before ? list('New or changed since the last approval', T.spec.to_approve) : null].filter(Boolean));
+      list(say('Your decisions'), spec.issues.filter((i) => i.decision).map((i) => `${i.question} → ${i.decision.option === 'other' ? i.decision.text : (i.options.find((o) => o.id === i.decision.option) || {}).label}`)),
+      list(say('Not in the document, supplied by Claude and confirmed by you'), supplied.map(label)),
+      T.spec.approved_before ? list(say('New or changed since the last approval'), T.spec.to_approve) : null].filter(Boolean));
     field.value = userName();
     dlg.returnValue = '';
     dlg.showModal();
     dlg.addEventListener('close', () => {
       if (dlg.returnValue !== 'ok' || !field.value.trim()) return;
       localStorage.setItem('studio.user', field.value.trim());
-      act(post('/spec/approval', { hash, name: field.value.trim() }), 'Approved');
+      act(post('/spec/approval', { hash, name: field.value.trim() }), say('Approved'));
     }, { once: true });
   }
 
@@ -492,13 +513,13 @@
   }
 
   // start: choose the document with the file window of the computer, or drop it ---------------
-  const ACCEPT = '.tex,.bib,.bbl,.sty,.cls,.bst,.png,.jpg,.jpeg,.pdf,.eps,.svg,.zip';
+  const ACCEPT = '.tex,.md,.markdown,.docx,.odt,.bib,.bbl,.sty,.cls,.bst,.png,.jpg,.jpeg,.pdf,.eps,.svg,.zip';
   const starter = $('#dlg-from-document');
   const nameField = starter.querySelector('input[name="name"]');
   let chosen = [], suggested = '';
 
   function suggestName(files) {
-    const main = files.find((f) => /\.(tex|pdf|zip)$/i.test(f.name)) || files[0];
+    const main = files.find((f) => /\.(tex|md|markdown|docx|odt|pdf|zip)$/i.test(f.name)) || files[0];
     const base = main.name.replace(/\.[^.]*$/, '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
       .replace(/[^A-Za-z0-9_.-]+/g, '_').replace(/^[^A-Za-z0-9]+/, '').slice(0, 70).replace(/[_.-]+$/, '') || 'model';
     const taken = new Set([...$('#project-select').options].map((o) => o.value));
@@ -513,9 +534,9 @@
       chosen = files;
       if (!nameField.value.trim() || nameField.value === suggested) nameField.value = suggested = suggestName(files);
     }
-    $('#start-problem').textContent = wrong.length ? `This type of file cannot be used: ${wrong.map((f) => f.name).join(', ')}` : '';
+    $('#start-problem').textContent = wrong.length ? say`This type of file cannot be used: ${wrong.map((f) => f.name).join(', ')}` : '';
     $('#start-problem').classList.toggle('hidden', !wrong.length);
-    $('#start-chosen').textContent = chosen.map((f) => f.name).join(', ') || 'No file chosen';
+    $('#start-chosen').textContent = chosen.map((f) => f.name).join(', ') || say('No file chosen');
     $('#start-ok').disabled = !chosen.length;
   }
   $('#start-files').accept = ACCEPT;

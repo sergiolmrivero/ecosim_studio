@@ -15,16 +15,18 @@ import threading
 import time
 from pathlib import Path
 
-from . import (checks, corrections, documents, guard, pdf, revision, spec as specification, trace, values,
+from . import (calibration, checks, corrections, documents, guard, pdf, revision, spec as specification, trace, values,
                workflow)
-from .project import (HERE, INVENTORY, SPEC, STATE, ProjectError, is_spec_project, read_json,
-                      write_json)
-from .projects import check_name
+from .access import Access
+from .project import (HERE, INVENTORY, SPEC, STATE, ProjectError, approved, blocking, digest, finding, is_spec_project, read_json,
+                      removed, write_json)
+from .projects import StudioError, check_name
 
 HTTP = {'NO_CONSENT': 403, 'BUDGET': 402, 'NOT_READY': 409, 'BUSY': 409, 'CONFLICT': 409,
         'OPEN_ITEMS': 422, 'BAD_INPUT': 422, 'TOO_LARGE': 413, 'UNKNOWN_TYPE': 415, 'NO_CLAUDE': 503,
-        'NO_PDF': 503, 'SPEC_MISSING': 404, 'NOT_FOUND': 404, 'APPROVAL_REQUIRED': 409, 'STATIC_CHECK_FAILED': 409,
-        'NOT_CALIBRATED': 409, 'FILE_MISSING': 404}
+        'NO_PDF': 503, 'NO_PANDOC': 503, 'SPEC_MISSING': 404, 'NOT_FOUND': 404, 'APPROVAL_REQUIRED': 409, 'STATIC_CHECK_FAILED': 409,
+        'NOT_CALIBRATED': 409, 'FILE_MISSING': 404, 'NOT_FINISHED': 409, 'NOT_SOLVED': 422,
+        'UNKNOWN_EXECUTION': 404}
 RUN_RE = re.compile(r'^[a-z_]+_\d{8}_\d{6}_\d{6}$')
 BASE = '/api/projects/<project>'
 
@@ -34,6 +36,7 @@ class Jobs:
 
     def __init__(self):
         self.running, self.lock = {}, threading.Lock()
+        self.access = Access()  # the key typed in the interface
         self.options = []  # more options of the worker (tests)
 
     def start(self, root, stage, more_attempts=False):
@@ -55,7 +58,7 @@ class Jobs:
             if old and old[0].poll() is None or workflow.lock_of(root):
                 raise ProjectError('BUSY', 'Work is already going on in this project')
             process = subprocess.Popen(command, cwd=str(HERE.parent), stdout=subprocess.DEVNULL,
-                                       start_new_session=True)
+                                       start_new_session=True, env=self.access.environment(stage))
             self.running[str(root)] = (process, run_id, stage)
         path = root / workflow.LOG / f'{run_id}.jsonl'
         for _ in range(100):  # until the stage has taken over
@@ -167,6 +170,44 @@ def register(route):
         if (workflow.lock_of(root) or {}).get('mode'):
             raise ProjectError('BUSY', 'Wait until the current work has ended, or cancel it')
 
+    def claude_problem(studio):
+        from . import claude_worker
+        return None if studio.jobs.options else claude_worker.available(studio.jobs.access)
+
+    def key_state(studio, note=None):
+        problem = claude_problem(studio)
+        return {**studio.jobs.access.state(), 'claude_problem': problem, 'note': note}
+
+    @route('GET', '/api/claude-key')
+    def read_key(studio, q, body):
+        return key_state(studio)
+
+    @route('POST', '/api/claude-key')
+    def set_key(studio, q, body):
+        return key_state(studio, studio.jobs.access.set(body.get('key') if isinstance(body, dict) else None))
+
+    @route('DELETE', '/api/claude-key')
+    def forget_key(studio, q, body):
+        studio.jobs.access.forget()
+        return key_state(studio)
+
+    @route('GET', f'{BASE}/claude-code')
+    def claude_code(studio, q, body, project):
+        from . import claude_setup
+        return claude_setup.state(root_of(studio, project))
+
+    @route('POST', f'{BASE}/claude-code')
+    def prepare_claude_code(studio, q, body, project):
+        from . import claude_setup
+        root = root_of(studio, project)
+        idle(root)
+        version = claude_setup.claude_version()
+        if version and version < claude_setup.MINIMUM:
+            raise ProjectError('BAD_INPUT', 'Your Claude Code is too old for the checks of EcoSimStudio. '
+                                            'Update it with: claude update')
+        claude_setup.setup(root, write=True)
+        return claude_setup.state(root)
+
     @route('GET', '/api/folders')
     def folders(studio, q, body):
         return browse(q.get('path', ''), studio.workspace.projects_dir)
@@ -189,6 +230,27 @@ def register(route):
             raise ProjectError('BAD_INPUT', 'The file is empty')
         return {'files': documents.store(root, q.get('name', ''), body)}
 
+    def chosen(body):
+        files = body.get('files')
+        if not isinstance(files, list) or not all(isinstance(f, str) for f in files):
+            raise ProjectError('BAD_INPUT', 'No file was chosen')
+        return files
+
+    @route('POST', f'{BASE}/documents/remove')
+    def remove_files(studio, q, body, project):
+        """The files stay on the disk; they are only not used any more."""
+        root = root_of(studio, project)
+        idle(root)
+        workflow.remove_files(root, chosen(body))
+        return state(studio, q, body, project)
+
+    @route('POST', f'{BASE}/documents/restore')
+    def restore_files(studio, q, body, project):
+        root = root_of(studio, project)
+        idle(root)
+        workflow.restore_files(root, chosen(body))
+        return state(studio, q, body, project)
+
     @route('GET', f'{BASE}/documents/pages/<page>')
     def page(studio, q, body, project, page):
         """Image of a page, e.g. 3.png, as the document reader saw it."""
@@ -201,12 +263,16 @@ def register(route):
     def inventory(studio, q, body, project):
         root = root_of(studio, project)
         data = read_json(root / INVENTORY)
-        return {'inventory': data, 'findings': documents.check_inventory(root, open_pdf=False) if data
-                else [],
+        try:
+            findings = documents.check_inventory(root, open_pdf=False) if data else []
+        except ProjectError as error:  # e.g. another Word file, which is converted when it is read
+            findings = [finding('IN-06', 'blocking', str(error))]
+        scanned = (read_json(root / documents.SCAN) or {}).get('pdf', {})
+        pages = [] if scanned.get('path') in removed(root) else scanned.get('pages', [])
+        return {'inventory': data, 'findings': findings,
                 'files': list(documents.sources(root)),
                 'links': corrections.links(data, read_json(root / SPEC)),
-                'places': {p['page']: p.get('places', {}) for p in
-                           (read_json(root / documents.SCAN) or {}).get('pdf', {}).get('pages', [])}}
+                'places': {p['page']: p.get('places', {}) for p in pages}}
 
     @route('POST', f'{BASE}/inventory/accept')
     def accept_items(studio, q, body, project):
@@ -282,10 +348,10 @@ def register(route):
     def state(studio, q, body, project):
         root = root_of(studio, project)
         from . import claude_worker
-        lock = workflow.lock_of(root)
+        lock, problem = workflow.lock_of(root), claude_problem(studio)
         return {**workflow.status(root), 'consent_given': workflow.consent_given(root),
-                'claude_problem': None if studio.jobs.options else claude_worker.available(),
-                'files': list(documents.sources(root)), 'lock': lock,
+                'claude_problem': problem, 'asks_key': problem == claude_worker.NO_KEY,
+                'files': list(documents.sources(root)), 'removed_files': list(removed(root)), 'lock': lock,
                 'drift': values.drift(root),
                 'job': lock['run'] if lock and lock['mode'] == 'studio' else None}
 
@@ -308,7 +374,7 @@ def register(route):
             workflow.consent(root, person)
         elif action == 'missing_file':
             details = workflow.status(root)['details'].get('intake', {}).get('findings', [])
-            if content not in [f['message'] for f in details if f['code'] == 'IN-01']:
+            if content not in [f['message'] for f in details if f['code'] in ('IN-01', 'IN-10')]:
                 raise ProjectError('CONFLICT', 'This file is no longer missing')
             workflow.allow(root, action, content, person)
         else:
@@ -384,8 +450,7 @@ def register(route):
     def start(studio, q, body, project):
         root, stage = root_of(studio, project), body.get('stage')
         if stage in ('intake', 'formalize', 'check', 'generate_code', 'verify', 'run_analyse'):
-            from . import claude_worker
-            problem = None if studio.jobs.options else claude_worker.available()
+            problem = claude_problem(studio)
             if problem:
                 raise ProjectError('NO_CLAUDE', problem)
             if not workflow.consent_given(root):
@@ -427,4 +492,86 @@ def register(route):
         from .tools import Toolbox
         return trace.tables(root, Toolbox(root).execution_dir(report['execution']), q.get('run'))
 
+    # parameter sweeps -----------------------------------------------------
 
+    def toolbox(studio, project):
+        """The tools of a project; its runs belong to this server, as those of the Execution tab."""
+        from .tools import Toolbox
+        box = Toolbox(root_of(studio, project))
+        box.executions, box.project = studio.executions, studio.workspace.project(project)
+        return box
+
+    def sweep_request(root, body):
+        """A complete request from the fields of the form."""
+        part = body.get('sweep')
+        if not isinstance(part, dict):
+            raise ProjectError('BAD_INPUT', 'The description of the sweep is missing')
+        model = specification.require_approved(root)
+        request = {'schema_version': '1.0', 'document': 'request', 'spec_hash': specification.content_hash(model.data),
+                   'scenario': str(body.get('scenario')), 'output': 'scenarios/scenarios.json',
+                   'routines': [{**part, 'routine': 'parameter_sweep'}]}
+        problems = blocking(calibration.check_request(root, request, model))
+        if problems:
+            raise ProjectError('BAD_INPUT', 'The sweep has errors', problems)
+        return request
+
+    @route('GET', f'{BASE}/sweeps')
+    def sweeps(studio, q, body, project):
+        """Sweeps that were run, requests that wait, and what can be varied and measured."""
+        root, found, used = root_of(studio, project), [], set()
+        for folder, data in calibration.sweep.sweeps(root):
+            used.add(digest(data['request']))
+            try:
+                state_now = studio.executions.status(project, data.get('execution'), log_lines=0)['state']
+            except StudioError:
+                state_now = 'deleted'
+            found.append({'name': Path(folder).name.rsplit('_', 3)[0], 'execution': data.get('execution'),
+                          'state': state_now, 'results': state_now == 'done' or 'report' in data, 'points': len(data['points']),
+                          'runs': len(data['points']) * data['request']['routines'][0]['runs_per_point']})
+        waiting = []
+        for path in sorted((root / calibration.REQUESTS).glob('*.json')):
+            data = read_json(path)
+            if isinstance(data, dict) and calibration.is_sweep(data) and digest(data) not in used:
+                waiting.append({'request': path.relative_to(root).as_posix(), 'name': path.stem,
+                                'approved': approved(root, 'calibration', data)})
+        model = read_json(root / SPEC)  # a new project has none
+        ready = bool(model) and specification.effective_state(model) == 'approved'
+        return {'sweeps': found, 'requests': waiting,
+                'choices': calibration.sweep.choices(specification.Spec(model)) if ready else None}
+
+    @route('POST', f'{BASE}/sweeps/plan')
+    def plan_sweep(studio, q, body, project):
+        """How many runs, how long, and what to know, before the user allows it."""
+        box = toolbox(studio, project)
+        plan = box.sweep_plan(sweep_request(box.root, body))
+        return {k: plan[k] for k in ('runs', 'estimated_seconds', 'notes', 'findings')} | {'ok': not blocking(plan['findings'])}
+
+    @route('POST', f'{BASE}/sweeps')
+    def start_sweep(studio, q, body, project):
+        """Start a sweep that the user has described, or a request that waits. Starting it is the permission."""
+        box, person = toolbox(studio, project), str(body.get('name') or '')
+        idle(box.root)
+        if not person.strip():
+            raise ProjectError('BAD_INPUT', 'An approval needs the name of the person')
+        relative = body.get('request')
+        if relative is None:
+            request = sweep_request(box.root, body)
+            box.run_obstacles()
+            label = re.sub(r'[^A-Za-z0-9_-]+', '_', str(body.get('label') or '')).strip('_')[:40] or 'sweep'
+            number, folder = 1, box.root / calibration.REQUESTS
+            while (folder / f'{label}_{number}.json').exists():
+                number += 1
+            relative = f'{calibration.REQUESTS}/{label}_{number}.json'
+            write_json(box.root / relative, request)
+        calibration.approve(box.root, relative, person)
+        return box.run_calibration(relative)
+
+    @route('GET', f'{BASE}/sweeps/<execution>')
+    def sweep_result(studio, q, body, project, execution):
+        return toolbox(studio, project).sweep_results(execution)
+
+    @route('GET', f'{BASE}/sweeps/<execution>/csv')
+    def sweep_csv(studio, q, body, project, execution):
+        box = toolbox(studio, project)
+        path = box.root / box.sweep_results(execution)['path']
+        return 'text/csv; charset=utf-8', path.read_bytes(), f'{project}_{path.parent.name}.csv'

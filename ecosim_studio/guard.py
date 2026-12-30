@@ -11,7 +11,7 @@ from pathlib import Path
 
 from . import generate, validation
 from .project import (HERE, INVENTORY, SPEC, STATE, ProjectError, approved, digest, read_json,
-                      schema_findings, write_json)
+                      removed, schema_findings, write_json)
 from . import spec as specification
 from .spec import Spec
 
@@ -71,6 +71,11 @@ def _read_refusal(root, role, tool, arguments):
         if path.is_absolute() and {PACKAGED, HERE / 'schemas'} & {whole, *whole.parents}:
             return None  # reference texts of the skills, and the file formats
         return f'{text} is outside the project'
+    for path in removed(root):
+        if relative == path:
+            return f'The user has removed {path} from the document. Do not use it'
+        if tool == 'Grep' and (relative == '' or path.startswith(relative + '/')):
+            return f'The user has removed {path} from the document. Search in single files or in other folders'
     for hidden in HIDDEN.get(role, ()):
         if relative == hidden or relative.startswith(hidden + '/'):
             return f'The {role} works from the approved specification, not from the document'

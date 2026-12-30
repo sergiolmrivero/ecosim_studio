@@ -20,25 +20,24 @@ import sys
 from pathlib import Path
 
 from . import guard
+from .access import known
 from .project import HERE, STATE, digest, now, read_json
 from .results import SECRET_RE
 
 PLUGIN = HERE / 'claude'
 NAME = 'ecosimstudio'
+NO_KEY = ('Claude is not set up yet. With the button "Claude access" you choose between an Anthropic API key and '
+          'your Claude plan. On the command line, set the environment variable ANTHROPIC_API_KEY or use '
+          'Claude Code (ecosimstudio claude-setup)')
 BUILT_IN = ['Read', 'Grep', 'Glob', 'Write', 'Edit', 'Skill']
 
 
-def available():
+def available(access=None):
     """None if Claude agents can be started here, or what the user has to do."""
     if importlib.util.find_spec('claude_agent_sdk') is None:
         return ('The Claude functions are not installed. Install them with: '
                 'pip install "ecosim-studio[claude]"')
-    if not any(os.environ.get(k) for k in (
-            'ANTHROPIC_API_KEY', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX',
-            'CLAUDE_CODE_USE_FOUNDRY')):
-        return ('No key for Claude was found. Set the environment variable ANTHROPIC_API_KEY before '
-                'you start EcoSimStudio, or work in Claude Code (ecosimstudio claude-setup)')
-    return None
+    return None if (access.source if access else known()) else NO_KEY
 
 
 def agent_file(role):
@@ -164,7 +163,8 @@ def _reason(message):
         code = message.api_error_status
         text = '; '.join(message.errors or []) or message.result or message.subtype
         if code in (401, 403):
-            return 'failed', f'Claude refused the key (error {code}). Check ANTHROPIC_API_KEY'
+            return 'failed', (f'Claude refused the key (error {code}). Enter another one with the button "Claude access", '
+                              'or correct ANTHROPIC_API_KEY')
         return 'failed', f'The connection to Claude or the job failed: {text}'
     return None, None
 

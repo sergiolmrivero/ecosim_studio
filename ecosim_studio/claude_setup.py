@@ -5,8 +5,11 @@
 Writes CLAUDE.md, .claude/ (skills, agents, settings) and .mcp.json, after
 showing the list. Files that exist with other contents are kept.
 """
+import importlib.util
 import json
+import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -20,7 +23,6 @@ MINIMUM = (2, 1, 295)  # hooks that refuse when they fail themselves (onFailure)
 
 def _command(*words):
     """Command line for hooks, quoted; the interpreter in use has the application."""
-    import shlex
     return shlex.join([sys.executable, '-m', 'ecosim_studio', *words])
 
 
@@ -63,6 +65,36 @@ def claude_version():
         return None
     match = re.search(r'(\d+)\.(\d+)\.(\d+)', text)
     return tuple(map(int, match.groups())) if match else None
+
+
+def login():
+    """(signed in or None if unknown, kind of plan or None). The address and organization stay out."""
+    program = shutil.which('claude')
+    if not program:
+        return None, None
+    try:
+        text = subprocess.run([program, 'auth', 'status'], capture_output=True, text=True, timeout=20,
+                              stdin=subprocess.DEVNULL, cwd=Path.home()).stdout
+        found = json.loads(text)
+        signed_in = found['loggedIn'] is True
+    except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError):
+        return None, None
+    plan = found.get('subscriptionType') if found.get('authMethod') == 'claude.ai' else None
+    return signed_in, plan if signed_in and isinstance(plan, str) else None
+
+
+def state(root):
+    """What the page shows to somebody who works with a Claude plan."""
+    new, different = setup(root)
+    version = claude_version()
+    signed_in, plan = login()
+    folder = str(Path(root).resolve())
+    return {'installed': version is not None, 'recent': version is not None and version >= MINIMUM,
+            'minimum': '.'.join(map(str, MINIMUM)), 'signed_in': signed_in, 'plan': plan,
+            'tools': importlib.util.find_spec('mcp') is not None,
+            'environment_key': any(os.environ.get(k) for k in ('ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN')),
+            'new': new, 'kept': different,
+            'command': f'cd /d "{folder}"' if os.name == 'nt' else f'cd {shlex.quote(folder)}'}
 
 
 def setup(root, write=False, replace=False):

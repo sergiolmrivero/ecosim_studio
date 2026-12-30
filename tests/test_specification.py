@@ -197,7 +197,7 @@ class Documents(Case):
         import io
         import zipfile
         with self.assertRaises(ProjectError):
-            documents.store(self.root, 'model.docx', b'x')
+            documents.store(self.root, 'model.doc', b'x')
         for name in ('../../evil.tex', '/evil.tex', '.hidden/a.tex'):
             data = io.BytesIO()
             with zipfile.ZipFile(data, 'w') as archive:

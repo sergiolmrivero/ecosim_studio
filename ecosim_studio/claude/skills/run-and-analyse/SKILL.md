@@ -22,7 +22,7 @@ If the job names an execution, begin with step 6 and use only this execution.
 4. `start_run`, then `get_run_status`. Tell the user the expected time first.
 5. `check_accounting`. Do not interpret results with an accounting gap.
 6. Remove the first periods if the model moves away from its initial values. State how many.
-7. `query_results`: mean over runs, with the range from the 10th to the 90th percentile.
+7. `query_results`: mean over runs, with the range from the 10th to the 90th percentile. Compare scenarios run by run: runs with the same number use the same random numbers. The user sees the same comparison on the Dashboard under "Compare all scenarios".
 8. For stylized facts use logarithms and the Hodrick–Prescott filter, for each run separately, then average.
 9. Write the report.
 
@@ -31,7 +31,7 @@ If the job names an execution, begin with step 6 and use only this execution.
 - Follow the mechanism through the model: which agent reacts first, through which equation, and which payment carries the effect to others. Check each step in the results.
 - Separate three statements: what the simulation shows, why the model produces it, what it could mean for an economy.
 - A difference smaller than the range between runs is "no clear difference".
-- Name the parameters on which the result may depend, and suggest a sweep.
+- Name the parameters on which the result may depend, and suggest a sweep. The user can start one on the tab Execution. If the job names a finished sweep, `sweep_results` gives its table.
 - Do not claim that agreement with stylized facts proves the model right.
 
 ## Outputs
