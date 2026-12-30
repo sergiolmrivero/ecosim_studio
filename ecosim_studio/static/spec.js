@@ -176,6 +176,16 @@
     }));
   }
 
+  // the calculated steady state, before the user accepts it
+  function steadyTable(values) {
+    const number = (v) => (v.type === 'constant' ? Number(v.value).toLocaleString('en', { maximumSignificantDigits: 7 })
+      : `drawn: ${v.dist.distribution} (${Object.entries(v.dist.parameters).map(([k, x]) => `${k} ${Number(x).toPrecision(5)}`).join(', ')})`);
+    const meaning = (id) => { const v = T.spec && T.spec.state && T.spec.spec.variables.find((x) => x.id === id); return v ? `${v.description} (${v.unit})` : id; };
+    return h('details', { open: true }, h('summary', { text: 'Show the values' }), h('table', { class: 'data' },
+      h('thead', {}, h('tr', {}, ['Variable', 'Steady state', 'In the document'].map((t) => h('th', { text: t })))),
+      h('tbody', {}, values.map((v) => h('tr', {}, h('td', { text: meaning(v.variable) }), h('td', { text: number(v.value) }),
+        h('td', { text: v.document_value === undefined ? '' : String(v.document_value) }))))));
+  }
   function nextCard() {
     const { flow } = T;
     const stage = flow.next;
@@ -196,8 +206,9 @@
       button('Continue without this file', () => named(() => act(post('/approvals', { action: 'missing_file', content: f.message, name: userName() }))), 'ghost')));
     flow.approvals_needed.forEach((need) => body.push(h('div', { class: 'spec-permission' }, h('p', { text: need.text }),
       need.action === 'calibration' ? h('details', {}, h('summary', { text: 'Show the values and sources' }), h('pre', { class: 'log', text: JSON.stringify(need.content.routines, null, 2) })) : null,
+      need.action === 'calibration_result' ? steadyTable(need.values) : null,
       (need.notes || []).map((n) => h('p', { class: 'warn-inline', text: `! ${n}` })),
-      button('Allow', () => named(() => act(post('/approvals', { action: need.action, content: need.content, name: userName() }), 'Recorded'))))));
+      button(need.action === 'calibration_result' ? 'Accept' : 'Allow', () => named(() => act(post('/approvals', { action: need.action, content: need.content, name: userName() }), 'Recorded'))))));
     if (stage === 'approve') body.push(h('p', { text: 'Read the specification, confirm its items and approve it.' }), S.tab === 'spec' ? null : button('Open the specification', () => window.Studio.switchTab('spec')));
     else if (!flow.files.length && stage === 'intake') body.push(h('p', { text: 'Add your model document first.' }));
     else if (flow.drift.length) body.push(h('p', { text: 'First choose which version of the changed files is right.' }));

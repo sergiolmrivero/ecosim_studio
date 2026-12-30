@@ -6,6 +6,7 @@ Only numbers, input names, + - * / **, comparisons, and/or/not and the
 functions of FUNCTIONS are accepted.
 """
 import ast
+import functools
 import math
 import operator
 
@@ -25,7 +26,9 @@ class ExpressionError(ValueError):
     """An expression that is not allowed or cannot be calculated."""
 
 
+@functools.lru_cache(maxsize=4096)
 def parse(text):
+    """The checked syntax tree. It is shared: copy it before changing it."""
     try:
         tree = ast.parse(text.strip(), mode='eval').body
     except (SyntaxError, ValueError, RecursionError) as error:

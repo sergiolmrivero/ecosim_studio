@@ -62,7 +62,7 @@ def _parser():
     p.add_argument('--hash', required=True, help='shown by "status"; the content that was read')
     p.add_argument('--name', required=True)
     p = add('allow', 'the user allows an action listed by "status"')
-    p.add_argument('action', choices=['calibration', 'first_run', 'consent'])
+    p.add_argument('action', choices=['calibration', 'calibration_result', 'first_run', 'consent'])
     p.add_argument('--name', required=True)
     add('conflicts', 'functions that you edited and the new specification changes too')
     p = add('resolve', 'choose a version of such a function')
@@ -186,6 +186,12 @@ def _status(root, args):
             show(spec.approval_obstacles(data))
     for need in state['approvals_needed']:
         print(f'\nWaits for permission ({need["action"]}): {need["text"]}')
+        for v in need.get('values', []):
+            number = v['value'].get('value', v['value'].get('dist'))
+            print(f'  {v["variable"]} = {number}'
+                  + (f' (document: {v["document_value"]})' if 'document_value' in v else ''))
+        for note in need.get('notes', []) if need['action'] == 'calibration_result' else ():
+            print(f'  ! {note}')
     print(f'\nNext stage: {state["next"] or "none, all are done"}')
     return 0
 

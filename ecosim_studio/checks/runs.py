@@ -184,6 +184,113 @@ def _owners(spec, data):
             yield m['id'], data['space', m['space_name']]
 
 
+def solvency(exec_dir, spec):
+    """EC-04: payments not made and negative net worth, where the model has no rule for them."""
+    findings, seen = [], set()
+    agents = {a['class_name']: a for a in spec.data['agents']}
+    for run, files in table_paths(exec_dir).items():
+        file = next((f for f in files if f.stem == 'solvency'), None)
+        if file is None:
+            continue
+        with open(file, encoding='utf-8', newline='') as text:
+            rows = list(csv.DictReader(text))
+        for row in rows:
+            key, amount = (row['kind'], row['item']), abs(float(row['amount']))
+            if key in seen:
+                continue
+            seen.add(key)
+            when = f'Period {int(row["period"]) + 1}: '
+            if row['kind'] == 'unpaid':
+                item = spec.transactions[row['item']]
+                if item.get('if_insufficient_funds', 'default') != 'default':
+                    continue
+                message = (f'{when}{row["number"]} payments "{item["label"]}" are not made in full; '
+                           f'{amount:,.2f} is missing. The model has no rule for this')
+            else:
+                item = agents[row['item']]
+                if item.get('if_net_worth_negative'):
+                    continue
+                message = (f'{when}{row["number"]} of {item["population"]["value"]} '
+                           f'{item["id"].replace("_", " ")} have negative net worth, {row["example"]} '
+                           f'{-amount:,.2f}. The model has no rule for this')
+            findings.append(finding('EC-04', 'blocking', f'{message}. Please decide what should happen',
+                                    [item['id']], period=int(row['period']), measured=-amount,
+                                    technical=f'{run}, {row["example"]}'))
+    return findings
+
+
+def near_steady_state(exec_dir, spec, steady):
+    """EC-02: is the first period close to the calibrated steady state?"""
+    findings, data = [], frames(exec_dir)
+    first = spec.data['scenarios'][0]['id']
+    for owner, frame in _owners(spec, data):
+        start = frame[(frame['step'] == 0) & (frame['scenario'] == first)]
+        for variable in spec.variables_of(owner):
+            target, name = steady.get(variable['id']), variable['code_name']
+            if target is None or name not in start.columns or variable['nature'] == 'state' or \
+                    variable['nature'] == 'flow' and 'money' in variable['unit'].split('/')[0]:
+                continue  # profits and the like are small differences of large numbers
+            mean = float(start[name].astype(float).mean())
+            share = variable['nature'] in ('rate', 'ratio')
+            if abs(mean - target) <= (0.02 if share else 0.1 * abs(target)) + 1e-9:
+                continue
+            numbers = f'{mean:.1%}, in the steady state {target:.1%}' if share else \
+                f'{mean:,.4g}, in the steady state {target:,.4g}'
+            findings.append(finding('EC-02', 'warning', f'{variable["description"]} is on average '
+                                    f'{numbers}. The model does not start near its steady state',
+                                    [variable['id']], period=0, measured=mean, threshold=float(target)))
+    return findings
+
+
+def unemployment(spec, data):
+    """(id, table with the columns run, step and rate) or None if the model does not show it."""
+    for owner, frame in _owners(spec, data):
+        if 'unemployment_rate' in frame.columns:
+            return owner, frame.assign(rate=frame['unemployment_rate'].astype(float))
+    for m in spec.data['markets']:
+        frame = data.get(('space', m['space_name']))
+        workers = sum(spec.agents[a]['population']['value'] for a in m['supply_side'])
+        if m['good'].lower() in ('labor', 'labour') and frame is not None:
+            offered = frame['traded_quantity'] + frame['unsold_supply']
+            if (offered == workers).all():  # everybody offers in every period
+                return m['id'], frame.assign(rate=frame['unsold_supply'] / offered)
+    return None
+
+
+def stable(exec_dir, spec):
+    """EC-03: no collapse and no explosion in the first 20 periods of the first scenario."""
+    findings, data = [], frames(exec_dir)
+    first = spec.data['scenarios'][0]['id']
+
+    def early(frame):
+        return frame[(frame['scenario'] == first) & (frame['step'] < 20)]
+    for m in spec.data['markets']:
+        frame = data.get(('space', m['space_name']))
+        if frame is None or m['good'].lower() in ('labor', 'labour', 'credit', 'deposits', 'loans'):
+            continue
+        frame = early(frame)
+        start = frame[frame['step'] == 0].set_index('run')['traded_quantity']
+        share = frame['traded_quantity'] / frame['run'].map(start)
+        bad = frame[(share < 0.5) | (share > 2)]
+        if len(bad) and (start > 0).all():
+            row, size = bad.iloc[0], float(share[bad.index[0]])
+            findings.append(finding(
+                'EC-03', 'warning', f'Period {int(row["step"]) + 1}: the quantity traded in '
+                f'{m["space_name"].replace("_", " ").lower()} is {size:.2f} times that of the first '
+                f'period. The economy {"collapses" if size < 1 else "explodes"}', [m['id']],
+                period=int(row['step']), measured=size, threshold=0.5 if size < 1 else 2.0))
+    found = unemployment(spec, data)
+    if found:
+        frame = early(found[1])
+        bad = frame[frame['rate'] > 0.5]
+        if len(bad):
+            row = bad.iloc[0]
+            findings.append(finding('EC-03', 'warning', f'Period {int(row["step"]) + 1}: unemployment is '
+                                    f'{row["rate"]:.0%}. The economy collapses', [found[0]],
+                                    period=int(row['step']), measured=float(row['rate']), threshold=0.5))
+    return findings
+
+
 def activity(exec_dir, spec):
     """EC-05: markets without trade, and determined variables that never change."""
     findings = []

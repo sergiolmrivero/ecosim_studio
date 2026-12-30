@@ -105,8 +105,13 @@ approval of that equation. The accounts of the model must close in every period 
   checks that no page and no numbered equation was passed over, but not whether each sign was read
   correctly: compare the items with the page beside them. LaTeX is safer. If you add
   both, LaTeX is used, and you are asked about each difference.
-- **Limits of this version.** LaTeX and PDF (Word and ODT follow); random matching in markets;
-  calibration by direct assignment of values.
+- **Markets.** Buyers meet sellers at random, take the best of some observed prices, or stay with their last
+  seller and change with a probability that depends on the difference of the prices.
+- **Calibration.** Values are assigned with a source, or solved: the program calculates the steady state from
+  the equations that you have approved, with constant prices or steady inflation. You see the result, next to
+  the numbers of your document, and accept it before the model uses it.
+- **Limits of this version.** LaTeX and PDF (Word and ODT follow); no parameter sweeps; no credit contracts
+  and no bankruptcy.
 - **Generated code runs on your computer** in a separate process with limits of time and memory. This
   protects against mistakes, not against an attacker. For a document from an unknown source use a virtual
   machine.

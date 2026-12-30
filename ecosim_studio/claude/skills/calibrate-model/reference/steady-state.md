@@ -9,9 +9,27 @@ After Caiani et al. (2016), section 4 and Appendix A.
 5. **Give ages to durable stocks.** Assume that the same real amount was borrowed or bought in every past period.
 6. **Connect agents.** Give each buyer, depositor and borrower a random partner, with the same number for each seller or bank.
 
+## What the program needs from the specification
+
+The program solves equations of kind `steady_state`. If none of them gives an unknown, it takes the equation of the model with this result. Write a steady-state equation for:
+
+- what a market determines, for example sales equal output, or price paid equals price;
+- a parameter that follows from the steady state, for example the propensity to consume;
+- each stock, as its value of last period plus its flows. The growth factors then come from the lag; do not write them.
+
+Values are those of one economic agent. A total has `aggregate: sum` and names in `over` whose sum it is. A sum over past periods, such as the amortization of machines bought in the last 20 periods, has `lag: 1`, `window: 20` and `aggregate: sum`.
+
+| Finding | Meaning and usual correction |
+|---|---|
+| CA-01, nothing determines a variable | A target or a steady-state equation is missing |
+| CA-01, other values fit as well | Two equations say the same. In a closed model the last balance follows from the others; give one more target |
+| CA-07, an equation contradicts the solution | One of the equations has an error. Compare this one with its dynamic form first |
+
+These are changes of the specification, so report them; the user decides.
+
 ## Outstanding value of durable stocks
 
-With duration η and one loan of equal real value per period, repaid in equal parts, the loan taken *j* periods ago (*j* = 1 … η−1 at the end of the period, 0 for the new one) had the nominal value `L/(1+g)^j`, and the share `(η−j)/η` is outstanding. Machines follow the same form with their duration κ and price.
+With duration η and one loan of equal real value per period, repaid in equal parts, the loan taken *j* periods ago (*j* = 1 … η−1 at the end of the period, 0 for the new one) had the nominal value `L/(1+g)^j`, and the share `(η−j)/η` is outstanding. Machines follow the same form with their duration κ and price. In a generated model, `utils/vintages.py` does this: `vintages(total, duration, growth)`.
 
 ## Order of solution that usually works
 

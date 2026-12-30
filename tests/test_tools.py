@@ -42,7 +42,7 @@ class Verification(Case):
         tables = call(box, 'check_accounting', {'execution': report['execution']})['table_paths']
         self.assertEqual(len(tables), 4)
         for files in tables.values():
-            self.assertEqual(len(files), 5)
+            self.assertEqual(len(files), 6)    # four tables, gaps, solvency
 
     def test_wrong_sign_in_an_equation(self):
         """VER-02: found before anything is run."""

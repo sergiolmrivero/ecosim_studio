@@ -111,7 +111,7 @@ def inputs(root, stage):
         if stage == 'calibrate':
             return {'values': digest(_values(spec))}
         code = digest([generate.fixed_files(spec), generate.skeletons(spec),
-                       [e['cases'] for e in spec.data['equations']]])
+                       [e['cases'] for e in spec.coded_equations()]])
     except (KeyError, TypeError):
         return whole
     if stage == 'generate_code':
@@ -251,6 +251,10 @@ def approvals_needed(root):
             found.append({'action': 'calibration', 'request': path.relative_to(root).as_posix(),
                           'text': f'Calibration request {path.name}', 'content': data,
                           'notes': _notes(root, data)})
+    for result in calibration.results_to_accept(root):
+        found.append({'action': 'calibration_result', 'text': 'Accept the steady state that the program '
+                      'has calculated', 'content': result['content'], 'values': result['values'],
+                      'notes': [f['message'] for f in result['checks']]})
     data = read_json(root / SPEC)
     try:
         if data and effective_state(data) == 'approved' and generate.code_files(root) and \
@@ -274,7 +278,7 @@ def _notes(root, request):
 
 def allow(root, action, content, person):
     """The user allows one of the actions of ``approvals_needed`` or a large run."""
-    if action not in ('calibration', 'first_run', 'large_run', 'replace_function', 'missing_file'):
+    if action not in ('calibration', 'calibration_result', 'first_run', 'large_run', 'replace_function', 'missing_file'):
         raise ProjectError('BAD_INPUT', f'There is no approval of the kind {action}')
     record_approval(root, action, content, person)
 
@@ -1021,6 +1025,9 @@ def _calibrate(context):
         if report['result'] == 'not_solved':
             raise Pause(f'The values of {request} cannot be used', report['checks'])
         reports += report['checks']
+    if calibration.results_to_accept(root):
+        raise ProjectError('APPROVAL_REQUIRED', 'Look at the calculated steady state and accept it, or '
+                           'change the request')
     missing = calibration.missing_values(root, spec)
     if missing:
         raise Pause('These variables still have no value: ' + ', '.join(missing))

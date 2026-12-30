@@ -15,7 +15,11 @@ description: Explains the general market of a model - matching, prices, rationin
 The program writes one small class for each market. Its rules stand in `utils/model_data.py`, taken from the specification. In a market phase the general market:
 
 1. asks the agents of both sides for their demand or offer (their method with the name of the phase);
-2. lets the matching rule propose pairs. With `random`, buyers in random order meet sellers in random order until they have enough or have seen the number of partners given in the specification;
+2. lets the matching rule propose pairs. 
+   - `random`: buyers in random order meet sellers in random order until they have enough or have seen the number of partners given in the specification;
+   - `best_price`: each buyer looks at this number of random sellers and takes the best offers first. With `observed_per: unit` the buyer looks at new sellers for each unit, for example for each vacant job;
+   - `partner_switching`: each buyer stays with the last seller, or changes to the best of the observed ones with the probability of the switching equation. The market keeps the last sellers, and gives each buyer a random one when a run starts;
+
 3. sets the price by the price rule;
 4. trades the smaller of demand and offer, limited by the money of the buyer if `budget_limited`, and settles it through the ledger. Only what was **paid** reduces demand and offer;
    A payment that a later event of the agents names, such as wages after production, is **not** made by the market. The explanation of the class says which payments are made where;
@@ -30,7 +34,7 @@ So most markets need no code. Do not repeat any of this in a market class.
 3. Write a test with a few invented buyers and sellers in `tests/test_<market>.py`.
 4. Call `validate_code` and `run_tests`.
 
-This version offers the matching rule `random`. If the specification needs another one, report a finding that names the market and the rule. Do not imitate it in an agent.
+For `partner_switching` the switching equation belongs to the market and is written with the other equations, in `agents/equations/<market>.py`. The market calls it; no agent does. If the specification needs another rule, report a finding that names the market and the rule. Do not imitate it in an agent.
 
 ## Rules
 

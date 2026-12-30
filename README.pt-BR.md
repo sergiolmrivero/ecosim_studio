@@ -104,8 +104,13 @@ aprovação dessa equação. As contas do modelo têm de fechar em cada período
   verifica que nenhuma página e nenhuma equação numerada foi esquecida, mas não se cada sinal foi lido
   corretamente: compare os itens com a página ao lado. LaTeX é mais seguro. Se você
   fornecer os dois, vale o LaTeX, e você é consultado sobre cada diferença.
-- **Limites desta versão.** LaTeX e PDF (Word e ODT virão depois); encontro aleatório nos mercados;
-  calibração por atribuição direta de valores.
+- **Mercados.** Compradores encontram vendedores ao acaso, escolhem o melhor entre alguns preços observados,
+  ou ficam com o último vendedor e mudam com uma probabilidade que depende da diferença de preços.
+- **Calibração.** Os valores são atribuídos com uma fonte, ou resolvidos: o programa calcula o estado
+  estacionário a partir das equações que você aprovou, com preços constantes ou inflação constante. Você vê o
+  resultado ao lado dos números do seu documento e o aceita antes que o modelo o use.
+- **Limites desta versão.** LaTeX e PDF (Word e ODT virão depois); sem varredura de parâmetros; sem contratos
+  de crédito e sem falências.
 - **O código gerado é executado no seu computador**, em um processo separado, com limites de tempo e de
   memória. Isso protege contra erros, não contra um atacante. Para um documento de origem desconhecida,
   use uma máquina virtual.

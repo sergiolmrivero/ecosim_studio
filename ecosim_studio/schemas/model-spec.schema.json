@@ -49,6 +49,7 @@
           "symbol": {"type": "string"},
           "role": {"type": "string"},
           "sector": {"type": "string", "description": "Column of the balance sheet"},
+        "if_net_worth_negative": {"type": "string", "minLength": 3, "description": "Rule of the model for an economic agent whose net worth turns negative, in words. Without it, EC-04 stops the verification"},
           "population": {"type": "object", "required": ["value"], "additionalProperties": false,
             "properties": {"value": {"type": "integer", "minimum": 1}, "symbol": {"type": "string"}, "provenance": {"$ref": "common.schema.json#/$defs/provenance"}}},
           "provenance": {"$ref": "common.schema.json#/$defs/provenance"}
@@ -228,6 +229,7 @@
             "partners_observed": {"oneOf": [{"type": "integer", "minimum": 1}, {"$ref": "common.schema.json#/$defs/qualified_name"}]},
             "intensity_of_choice": {"$ref": "common.schema.json#/$defs/qualified_name"},
             "switching_equation": {"$ref": "common.schema.json#/$defs/qualified_name"},
+            "observed_per": {"enum": ["buyer", "unit"], "default": "buyer", "description": "unit: best_price observes partners_observed new sellers for each unit, e.g. for each vacant job"},
             "better_offer": {"enum": ["lower", "higher"], "description": "lower for a price paid by the demand side, higher for a rate received"},
             "keeps_partner": {"type": "boolean"}
           },

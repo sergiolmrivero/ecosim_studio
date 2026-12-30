@@ -28,9 +28,18 @@ class Market(ModelObject, Space):
     def start_run(self):
         super().start_run()
         self._clear()
+        self.partners = self._first_partners() if self.rules['keeps_partner'] else {}
         self.traded_quantity = 0.0
         self.unmet_demand = 0.0
         self.unsold_supply = 0.0
+
+    def _first_partners(self):
+        """A random last seller for each buyer, with equal numbers for each seller."""
+        buyers = [a.name for side in self.rules['demand'] for a in self.members(side)]
+        sellers = [a.name for side in self.rules['supply'] for a in self.members(side)]
+        self.simulation.random.shuffle(buyers)
+        self.simulation.random.shuffle(sellers)
+        return {buyer: sellers[i % len(sellers)] for i, buyer in enumerate(buyers)} if sellers else {}
 
     def _clear(self):
         self.demands, self.offers = [], []
@@ -49,15 +58,19 @@ class Market(ModelObject, Space):
 
     def run_phase(self, phase):
         self._clear()
+        self._probabilities = []
         for side in ('demand', 'supply'):
             for agent_id in self.rules[side]:
                 for agent in self.members(agent_id):
                     getattr(agent, phase)()
-        observed = self.rules['partners_observed']
-        if isinstance(observed, str):
-            owner, name = observed.split('.')
-            observed = int(getattr(self.economy if owner == 'model' else self, name))
-        rule = RULES[self.rules['rule']](observed)
+        rules, observed = self.rules, self.rules['partners_observed']
+        rule = RULES[rules['rule']](
+            int(self.value_of(observed)) if isinstance(observed, str) else observed,
+            price=self.price, lower=rules['better_offer'] == 'lower',
+            probability=self.switching_probability,
+            partners=self.partners if rules['keeps_partner'] else None,
+            try_others=rules['residual_demand'] != 'unsatisfied',
+            per_unit=rules['observed_per'] == 'unit', listed=rules['demand_order'] == 'listed')
         traded = 0
         for demand, offer in rule.meetings(self.demands, self.offers, self.simulation.random):
             quantity = self.trade(demand, offer)
@@ -67,7 +80,26 @@ class Market(ModelObject, Space):
         self.traded_quantity = float(traded)
         self.unmet_demand = float(sum(d.quantity for d in self.demands))
         self.unsold_supply = float(sum(o.quantity for o in self.offers))
+        if rules['switching'] and rules['switching']['result']:  # average of the buyers who could change
+            tried = self._probabilities
+            setattr(self, rules['switching']['result'], sum(tried) / len(tried) if tried else 0.0)
         self._clear()
+
+    def value_of(self, variable):
+        """Value of a variable of the model or of this market, by its id."""
+        owner, name = variable.split('.')
+        return getattr(self.economy if owner == 'model' else self, name)
+
+    def switching_probability(self, new_price, old_price):
+        """The switching equation of the specification, for the offers of two sellers."""
+        from agents import equations  # here, because the agents may still be unfinished in tests
+        rule = self.rules['switching']
+        prices = {'new_price': new_price, 'old_price': old_price}
+        values = {name: prices[name] if variable is None else self.value_of(variable)
+                  for name, variable in rule['inputs'].items()}
+        probability = getattr(getattr(equations, rule['class']), rule['function'])(**values)
+        self._probabilities.append(probability)
+        return probability
 
     def price(self, demand, offer):
         rule = self.rules['price_rule']

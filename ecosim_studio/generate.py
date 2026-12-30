@@ -16,7 +16,7 @@ from pathlib import Path
 
 from . import __version__
 from .project import (HERE, STATE, backup, digest, finding, read_json, write_json, write_text)
-from .spec import Spec, require_approved
+from .spec import SWITCHING_PRICES, Spec, require_approved
 
 TEMPLATE = HERE / 'model_template'
 MODEL_DATA = 'utils/model_data.py'
@@ -213,10 +213,30 @@ def model_data(spec):
             'space': m['space_name'], 'demand': m['demand_side'], 'supply': m['supply_side'],
             'rule': m['matching']['rule'],
             'partners_observed': m['matching'].get('partners_observed'),
+            'better_offer': m['matching'].get('better_offer', 'lower'),
+            'keeps_partner': m['matching'].get('keeps_partner',
+                                               m['matching']['rule'] == 'partner_switching'),
+            'observed_per': m['matching'].get('observed_per', 'buyer'),
+            'switching': _switching(spec, m),
+            'demand_order': m.get('rationing', {}).get('demand_order', 'random'),
+            'residual_demand': m.get('rationing', {}).get('residual_demand', 'try_observed_partners'),
             'price_rule': m['price_rule'],
             'budget_limited': m.get('rationing', {}).get('budget_limited', False),
             'settled_at_once': spec.settled_at_once(m)} for m in spec.data['markets']},
     }
+
+
+def _switching(spec, market):
+    """Where the market finds its switching equation. The prices are those of two offers."""
+    equation = spec.equations.get(market['matching'].get('switching_equation'))
+    if equation is None or market['matching']['rule'] != 'partner_switching':
+        return None
+    owner, name = equation['id'].split('.')
+    result = equation['output']['variable']
+    return {'class': equations_class(owner), 'function': name,
+            'result': result.split('.')[1] if result.split('.')[0] == market['id'] else None,
+            'inputs': {i['name']: None if i['name'] in SWITCHING_PRICES else i['variable']
+                       for i in equation['inputs']}}
 
 
 def model_data_source(spec):
@@ -282,7 +302,7 @@ def skeletons(spec):
     """{path: source} of equations, agents, markets, start file and README."""
     files = {}
     owners = {}
-    for e in spec.data['equations']:
+    for e in spec.coded_equations():
         owners.setdefault(e['owner'], []).append(e)
     for a in spec.data['agents']:
         owners.setdefault(a['id'], [])
@@ -359,7 +379,7 @@ def equation_tests(spec):
              'class EquationExamples(unittest.TestCase):',
              '    def check(self, result, expected):',
              '        self.assertLessEqual(abs(result - expected), 1e-5 * max(1, abs(expected)))']
-    for e in spec.data['equations']:
+    for e in spec.coded_equations():
         owner, name = e['id'].split('.')
         if e['examples']:
             lines += ['', f'    def test_{owner}_{name}(self):',

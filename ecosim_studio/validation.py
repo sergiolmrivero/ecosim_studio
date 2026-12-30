@@ -228,7 +228,7 @@ def _equations(spec, trees):
                                             f'{owner}.{node.name}', [equation],
                                             technical=_at(path, node)))
                 findings += _pure(spec.equations[equation], path, node)
-    for equation, item in spec.equations.items():
+    for equation, item in ((e['id'], e) for e in spec.coded_equations()):
         places = found.get(equation, [])
         if not places:
             findings.append(finding('ST-05', 'blocking', f'"{item["name"]}" has no function yet',
