@@ -3,12 +3,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>EcoSim Studio</title>
+  <title>EcoSimStudio</title>
   <link rel="stylesheet" href="/static/app.css">
 </head>
 <body>
   <header class="topbar">
-    <div class="brand">EcoSim Studio</div>
+    <div class="brand">EcoSimStudio</div>
     <label class="project-picker">
       <span class="label">Project</span>
       <select id="project-select" aria-label="Project"></select>
@@ -38,7 +38,7 @@
     <section id="tab-dashboard" class="tab-panel viz-root" role="tabpanel"></section>
     <div id="empty-state" class="empty hidden">
       <h2>No project</h2>
-      <p>Create a new project or import an EcoSimpy model folder. Model and scenario files can be in <code>models/</code> and <code>scenarios/</code> or in any other project subfolder.</p>
+      <p>Create a new project or import an ABMEcoSim model folder. Model and scenario files can be in <code>models/</code> and <code>scenarios/</code> or in any other project subfolder.</p>
     </div>
   </main>
 
@@ -58,7 +58,7 @@
 
   <dialog id="dlg-import-project">
     <form method="dialog" class="dialog-form">
-      <h3>Import EcoSimpy project</h3>
+      <h3>Import ABMEcoSim project</h3>
       <label>Model folder <input name="path" required placeholder="/path/to/models/Kaldor_Schumpeter"></label>
       <label>Name in Studio (optional) <input name="name" pattern="[A-Za-z0-9][A-Za-z0-9_.\-]*"></label>
       <fieldset class="radio-row">
@@ -123,6 +123,18 @@
       <div class="dialog-actions">
         <button class="btn ghost" value="cancel" formnovalidate>Ask me later</button>
         <button class="btn primary" value="ok">Apply</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-migration">
+    <form method="dialog" class="dialog-form">
+      <h3 id="migration-title"></h3>
+      <p class="small" id="migration-intro"></p>
+      <div id="migration-body"></div>
+      <div class="dialog-actions">
+        <button class="btn ghost" value="cancel" formnovalidate id="migration-cancel"></button>
+        <button class="btn primary" value="ok" id="migration-ok"></button>
       </div>
     </form>
   </dialog>

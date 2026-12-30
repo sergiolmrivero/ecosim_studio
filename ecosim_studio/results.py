@@ -47,6 +47,11 @@ def _clean(values):
     return out
 
 
+def framework(metadata):
+    """Name of the framework that produced an execution (EcoSimpy up to 0.0.5)."""
+    return next((name for name in ('ABMEcoSim', 'EcoSimpy') if name in metadata), None)
+
+
 class Executions:
     """Start and follow simulation subprocesses of the workspace."""
 
@@ -210,7 +215,14 @@ class Executions:
         path = self._dir(project_name, exec_id) / 'metadata.json'
         if not path.is_file():
             raise StudioError('This execution has no results yet')
-        return json.loads(path.read_text(encoding='utf-8'))
+        metadata = json.loads(path.read_text(encoding='utf-8'))
+        for observer in metadata['observers']:
+            # the path is absolute: after the workspace is moved or renamed, the
+            # file is still in the runs/ folder of its execution
+            moved = path.parent / 'runs' / re.split(r'[\\/]', observer['file'])[-1]
+            if not Path(observer['file']).is_file() and moved.is_file():
+                observer['file'] = str(moved)
+        return metadata
 
     def _observer(self, project_name, exec_id, observer_name):
         for observer in self.metadata(project_name, exec_id)['observers']:
@@ -266,7 +278,8 @@ class Executions:
             })
         return {'id': exec_id, 'status': status, 'observers': observers,
                 'agents': meta.get('agents', {}), 'model_file': meta.get('model_file'),
-                'scenarios_file': meta.get('scenarios_file'), 'seed': meta.get('seed')}
+                'scenarios_file': meta.get('scenarios_file'), 'seed': meta.get('seed'),
+                'framework': framework(meta)}
 
     def _aggregate(self, observer, frame, stat, variables):
         if observer['kind'] == 'agent':

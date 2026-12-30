@@ -1,7 +1,7 @@
 [project]
 name = "ecosim-studio"
 dynamic = ["version"]
-description = "Local web interface for EcoSimpy agent-based models: model and scenario forms, code skeletons, simulation runs and results dashboard"
+description = "Local web interface for ABMEcoSim agent-based models: model and scenario forms, code skeletons, simulation runs and results dashboard"
 readme = { file = "README.md", content-type = "text/markdown" }
 license = "GPL-3.0-only"
 license-files = ["LICENSE"]
@@ -18,7 +18,7 @@ keywords = [
     "economic simulation",
     "simulation",
     "dashboard",
-    "EcoSimpy",
+    "ABMEcoSim",
 ]
 classifiers = [
     "Development Status :: 3 - Alpha",
@@ -36,7 +36,7 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Visualization",
 ]
 dependencies = [
-    "EcoSimpy>=0.2.0",
+    "ABMEcoSim>=0.3.0,<0.4",
     "numpy",
     "pandas",
     "pyarrow",
@@ -44,6 +44,7 @@ dependencies = [
 
 [project.scripts]
 ecosim-studio = "ecosim_studio.cli:main"
+ecosimstudio = "ecosim_studio.cli:main"
 
 [project.urls]
 Homepage = "https://github.com/sergiolmrivero/ecosim_studio"

@@ -1,9 +1,9 @@
 """Projects: discovery, creation, import and the model/scenario files.
 
-A project is an EcoSimpy model directory:
+A project is an ABMEcoSim model directory:
 
     <project>/
-        config.json          paths used by EcoSimpy (rewritten per execution)
+        config.json          paths used by ABMEcoSim (rewritten per execution)
         models/*.json        model definitions (model.json, ...)
         scenarios/*.json     scenario definitions (scenarios.json, ...)
         agents/              python package with the agent classes
@@ -23,7 +23,7 @@ Projects live in the studio workspace (``<workspace>/projects/<name>``) or
 are registered from another folder (``<workspace>/projects.json``), so an
 existing model can be edited in place.
 
-Model and scenario files are always read through EcoSimpy's normalization
+Model and scenario files are always read through ABMEcoSim's normalization
 (old list format or new dict format) and written in the new dict format.
 """
 import ast
@@ -37,7 +37,7 @@ from pathlib import Path
 
 import numpy as np
 
-from EcoSimpy import normalize_model_defs, normalize_scenarios_defs, probDistributions
+from ABMEcoSim import normalize_model_defs, normalize_scenarios_defs, probDistributions
 
 NAME_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$')
 JSON_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}\.json$')
@@ -150,7 +150,7 @@ class Workspace:
         """Copy a model directory into the workspace, or register it in place."""
         source = Path(source).expanduser().resolve()
         if not is_project(source):
-            raise StudioError(f'{source} does not appear to be an EcoSimpy project '
+            raise StudioError(f'{source} does not appear to be an ABMEcoSim project '
                               '(no model or scenario files were found)')
         name = name or source.name
         self._check_free(name)
@@ -279,7 +279,7 @@ def write_config(path):
     paths = {'app': path, 'runs': path / 'runs', 'results': path / 'results',
              'analisys': path / 'analisys', 'models': path / 'models',
              'scenarios': path / 'scenarios'}
-    config = {'Description': 'Configuration file for EcoSimpy simulation',
+    config = {'Description': 'Configuration file for ABMEcoSim simulation',
               'Version': '0.0.2', 'License': 'GPL-3.0',
               'paths': {k: str(v) + '/' for k, v in paths.items()}}
     (path / 'config.json').write_text(json.dumps(config, indent=4), encoding='utf-8')
@@ -555,12 +555,12 @@ def default_scenarios(agent_type, space_type):
 # distribution test
 # ----------------------------------------------------------------------
 
-# Distributions offered in the scenario forms. EcoSimpy (0.2.0+) draws a
+# Distributions offered in the scenario forms. ABMEcoSim draws a
 # var_dist described as {"distribution": name, "parameters": {...}} with the
-# function of that name in EcoSimpy.probDistributions, without evaluating
+# function of that name in ABMEcoSim.probDistributions, without evaluating
 # code; the parameters have the names of numpy's np.random functions. Each
 # entry gives the initial values of the parameters of a new variable. A
-# var_dist string (old format) is still evaluated by EcoSimpy with eval, and
+# var_dist string (old format) is still evaluated by ABMEcoSim with eval, and
 # the forms keep it as a custom expression.
 DISTRIBUTIONS = [
     {'key': 'normal', 'group': 'Continuous', 'label': 'Normal (Gaussian)',
@@ -611,7 +611,7 @@ del _d
 
 def _draw_function(dist):
     """A function drawing one value of var_dist: a description (dict) or an
-    expression (string, old format, evaluated with np as EcoSimpy does)."""
+    expression (string, old format, evaluated with np as ABMEcoSim does)."""
     if isinstance(dist, dict):
         try:
             probDistributions.get_distribution(dist.get('distribution'))
@@ -635,7 +635,7 @@ def _draw_function(dist):
 
 
 def test_distribution(dist, n=2000):
-    """Draw n values of a var_dist the way EcoSimpy does."""
+    """Draw n values of a var_dist the way ABMEcoSim does."""
     draw, label = _draw_function(dist)
     try:
         draws = [np.asarray(draw(), dtype=float).ravel() for _ in range(n)]
@@ -699,7 +699,7 @@ def parse_var_dist(expression):
         raise ValueError('not a call np.random.<distribution>(...)')
     name = call.func.attr
     if name not in probDistributions.DISTRIBUTIONS:
-        raise ValueError(f'np.random.{name} is not a distribution of EcoSimpy')
+        raise ValueError(f'np.random.{name} is not a distribution of ABMEcoSim')
     args = [_literal(arg) for arg in call.args]
     kwargs = {kw.arg: _literal(kw.value) for kw in call.keywords}
     if None in kwargs:

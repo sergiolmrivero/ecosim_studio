@@ -1,4 +1,4 @@
-# EcoSim Studio
+# EcoSimStudio
 
 [![PyPI](https://img.shields.io/pypi/v/ecosim-studio)](https://pypi.org/project/ecosim-studio/)
 [![Python](https://img.shields.io/pypi/pyversions/ecosim-studio)](https://pypi.org/project/ecosim-studio/)
@@ -7,7 +7,7 @@
 
 *English | [Português](https://github.com/sergiolmrivero/ecosim_studio/blob/main/README.pt-BR.md)*
 
-A local web application for [EcoSimpy](https://pypi.org/project/EcoSimpy/) models. With it you can:
+A local web application for [ABMEcoSim](https://pypi.org/project/ABMEcoSim/) models. With it you can:
 
 1. **Model and Scenarios**: write `model.json` and `scenarios.json` in forms, and read and
    update them. Both formats are accepted: the old one (lists) and the new one (dictionaries).
@@ -23,13 +23,13 @@ A local web application for [EcoSimpy](https://pypi.org/project/EcoSimpy/) model
    - distribution across agents in one period (histogram, Gini, largest share);
    - aggregated or raw CSV.
 
-It uses only the Python standard library, plus what EcoSimpy already requires: numpy, pandas and
+It uses only the Python standard library, plus what ABMEcoSim already requires: numpy, pandas and
 pyarrow. There is no web framework and no build step.
 
 ## Install
 
 ```bash
-pip install ecosim-studio        # also installs EcoSimpy, numpy, pandas and pyarrow
+pip install ecosim-studio        # also installs ABMEcoSim, numpy, pandas and pyarrow
 ```
 
 Requires Python 3.13 or later.
@@ -37,10 +37,13 @@ Requires Python 3.13 or later.
 ## Run
 
 ```bash
-ecosim-studio --open             # http://127.0.0.1:8765, workspace in ./workspace
+ecosimstudio --open              # http://127.0.0.1:8765, workspace in ./workspace
 # or
 python -m ecosim_studio --open
 ```
+
+The product is called EcoSimStudio; its package on PyPI keeps the name `ecosim-studio`. The commands
+`ecosimstudio` and `ecosim-studio` are the same.
 
 The workspace (projects and executions) is the `workspace/` folder of the current directory; use
 `--workspace` to put it elsewhere.
@@ -55,6 +58,28 @@ pip install -e .                 # editable mode: ecosim-studio runs this code
 pip install -r requirements.txt
 python run_studio.py --open      # workspace in ./workspace, next to run_studio.py
 ```
+
+### Projects written for EcoSimpy
+
+Since version 0.1.0 the application uses ABMEcoSim, the new name of EcoSimpy; the functions are the
+same. A project that imports EcoSimpy can be opened and edited, but it has to be converted before it
+runs. When you open one, the application shows the lines that change and asks before converting. The
+same can be done on the command line:
+
+```bash
+ecosimstudio migrate path/to/project           # shows the differences and asks
+ecosimstudio migrate path/to/project --texts   # also changes comments, texts and notebooks
+```
+
+- The original files are copied to `.studio_backups/<date>_migration/files/` first. If the converted
+  code cannot be imported, the application offers to restore them.
+- An import built from a text (`importlib.import_module("EcoSimpy")`) or a package that needs EcoSimpy
+  is not converted: its file and line are shown, and you change it by hand.
+- **Seeds**: the seed chosen for an execution now has precedence over a `seed` in `model.json`, and the
+  framework derives from it a separate seed for each scenario and run. The same seed therefore gives
+  other random draws than in version 0.0.5; within this version, results are reproducible.
+
+### Existing models
 
 To bring in an existing model:
 
@@ -104,16 +129,17 @@ ecosim_studio/
 ├── pyproject.toml         package metadata (PyPI: ecosim-studio)
 ├── run_studio.py          runs from the source folder, without installing
 ├── ecosim_studio/
-│   ├── cli.py             ecosim-studio command / python -m ecosim_studio
+│   ├── cli.py             ecosimstudio and ecosim-studio commands / python -m ecosim_studio
 │   ├── server.py          HTTP server (http.server) + JSON API routes
 │   ├── projects.py        projects, reading/writing model.json and scenarios.json,
 │   │                      distribution test (var_dist)
 │   ├── codegen.py         generation of the agents/ and spaces/ skeletons
 │   ├── codegen_templates.json  text of the skeletons (code lines, comments, messages)
+│   ├── migrate.py         conversion of projects written for EcoSimpy
 │   ├── runner.py          runs one simulation in a subprocess
 │   ├── results.py         executions (start, status, cancel) and dashboard data
 │   └── static/            index.html, app.css, app.js, charts.js (SVG, no dependencies)
-├── tests/test_studio.py   python -m unittest discover -s tests -v
+├── tests/                 python -m unittest discover -s tests -v
 └── workspace/             created on first run
     ├── projects/<name>/   projects copied or created here
     ├── projects.json      projects registered in place (--link)
@@ -122,7 +148,7 @@ ecosim_studio/
         └── runs/*.parquet  one file per observer
 ```
 
-A **project** is an EcoSimpy model folder with `agents/` and `spaces/`, like
+A **project** is an ABMEcoSim model folder with `agents/` and `spaces/`, like
 `models/Kaldor_Schumpeter`. Model and scenario files **do not have to be in `models/` and
 `scenarios/`**. The application looks for `.json` files in any subfolder of the project, up to 5
 levels deep, and classifies them by content:
@@ -151,7 +177,8 @@ notebook, an execution:
 - writes a `config_resolved.json` that points `runs/`, `results/` and `analisys/` to the execution
   folder, leaving the project untouched, and `models`/`scenarios` to the folders of the chosen
   files;
-- sets the seeds of numpy, `random`, `sim.random` and `sim.shock_seed`;
+- passes the chosen seed to the simulation, which seeds numpy, `random` and `sim.random` for each run
+  (also when `model.json` has a seed), and sets `sim.shock_seed`;
 - records the observers and their parquet files in `metadata.json`.
 
 ## Notes
@@ -160,15 +187,15 @@ notebook, an execution:
   normal, uniform, exponential, log-normal, beta, gamma, triangular (continuous) or Bernoulli,
   binomial, Poisson, uniform integers, multinomial, choice (discrete). Each parameter gets its own
   field (lists as `[0.2, 0.3, 0.5]`; leave a field empty to use the default), and the variable is
-  saved in the format of EcoSimpy 0.2's `probDistributions`, which draws the value without
+  saved in the format of ABMEcoSim's `probDistributions`, which draws the value without
   evaluating code:
   `"var_dist": {"distribution": "gamma", "parameters": {"shape": 2.0, "scale": 1.0}}`.
   The parameters have the names of numpy's `np.random` functions; hovering a field shows what it
   means. *Custom expression (np)* keeps any other expression as a string (old format, still
-  evaluated by EcoSimpy). When a scenarios file still has `np.random.<distribution>(...)` strings,
+  evaluated by ABMEcoSim). When a scenarios file still has `np.random.<distribution>(...)` strings,
   *Convert to new format* rewrites them as descriptions. A conversion is kept only if it draws the
   same values with the same seeds. Multinomial returns a vector, not a single number. The *Test*
-  button draws 2000 values, as EcoSimpy does, and shows the mean, standard deviation, range and
+  button draws 2000 values, as ABMEcoSim does, and shows the mean, standard deviation, range and
   share of negative values. It catches, for example, a normal with `loc=1.55, scale=1.0` that
   yields a negative γ.
 - **Skeleton**: by default it goes to `skeleton/` inside the project and does not replace the model
@@ -193,5 +220,14 @@ To check locally: `python -m build && python -m twine check dist/*`.
 
 ## License
 
-GPL-3.0-only, like EcoSimpy. See
+EcoSimStudio is distributed under GPL-3.0-only, like ABMEcoSim. See
 [LICENSE](https://github.com/sergiolmrivero/ecosim_studio/blob/main/LICENSE).
+
+What this means for your models:
+
+- The generated code imports ABMEcoSim. If you **distribute** a model (publish it, or give it to
+  someone else), distribute its source code under the GPL-3.0 too.
+- Using a model yourself, or inside your institution, creates no duty to publish it.
+- Simulation results, tables and figures are not affected: they are yours, under any terms.
+
+This is a summary, not legal advice; the text of the license is what counts.

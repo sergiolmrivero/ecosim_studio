@@ -1,4 +1,4 @@
-# EcoSim Studio
+# EcoSimStudio
 
 [![PyPI](https://img.shields.io/pypi/v/ecosim-studio)](https://pypi.org/project/ecosim-studio/)
 [![Python](https://img.shields.io/pypi/pyversions/ecosim-studio)](https://pypi.org/project/ecosim-studio/)
@@ -7,7 +7,7 @@
 
 *[English](README.md) | Português*
 
-Aplicação web local para modelos [EcoSimpy](https://pypi.org/project/EcoSimpy/). Permite:
+Aplicação web local para modelos [ABMEcoSim](https://pypi.org/project/ABMEcoSim/). Permite:
 
 1. **Modelo e Cenários**: definir em formulários o `model.json` e os `scenarios.json`, lê-los e
    atualizá-los. Os dois formatos são aceitos: o antigo (listas) e o novo (dicionários). O
@@ -23,22 +23,25 @@ Aplicação web local para modelos [EcoSimpy](https://pypi.org/project/EcoSimpy/
    - distribuição entre agentes num período (histograma, Gini, maior participação);
    - CSV agregado ou bruto.
 
-Usa só a biblioteca padrão do Python, mais o que o EcoSimpy já exige: numpy, pandas e pyarrow.
+Usa só a biblioteca padrão do Python, mais o que o ABMEcoSim já exige: numpy, pandas e pyarrow.
 Não há framework web nem etapa de build.
 
 ## Instalar
 
 ```bash
-pip install ecosim-studio        # instala também o EcoSimpy, numpy, pandas e pyarrow
+pip install ecosim-studio        # instala também o ABMEcoSim, numpy, pandas e pyarrow
 ```
 
 ## Executar
 
 ```bash
-ecosim-studio --open             # http://127.0.0.1:8765, workspace em ./workspace
+ecosimstudio --open              # http://127.0.0.1:8765, workspace em ./workspace
 # ou
 python -m ecosim_studio --open
 ```
+
+O produto se chama EcoSimStudio; o pacote no PyPI continua com o nome `ecosim-studio`. Os comandos
+`ecosimstudio` e `ecosim-studio` são iguais.
 
 O workspace (projetos e execuções) fica na pasta `workspace/` do diretório atual; use
 `--workspace` para escolher outro lugar.
@@ -53,6 +56,29 @@ pip install -e .                 # modo editável: ecosim-studio passa a usar es
 pip install -r requirements.txt
 python run_studio.py --open      # workspace em ./workspace, ao lado do run_studio.py
 ```
+
+### Projetos escritos para o EcoSimpy
+
+A partir da versão 0.1.0 a aplicação usa o ABMEcoSim, o novo nome do EcoSimpy; as funções são as
+mesmas. Um projeto que importa o EcoSimpy pode ser aberto e editado, mas precisa ser convertido antes
+de executar. Ao abrir um deles, a aplicação mostra as linhas que mudam e pergunta antes de converter.
+O mesmo pode ser feito na linha de comando:
+
+```bash
+ecosimstudio migrate caminho/do/projeto           # mostra as diferenças e pergunta
+ecosimstudio migrate caminho/do/projeto --texts   # muda também comentários, textos e notebooks
+```
+
+- Os arquivos originais são copiados antes para `.studio_backups/<data>_migration/files/`. Se o código
+  convertido não puder ser importado, a aplicação oferece restaurá-los.
+- Um import feito a partir de um texto (`importlib.import_module("EcoSimpy")`) ou um pacote que precisa
+  do EcoSimpy não é convertido: o arquivo e a linha são mostrados, e a mudança é feita à mão.
+- **Sementes**: a semente escolhida para uma execução agora tem precedência sobre um `seed` no
+  `model.json`, e o framework deriva dela uma semente para cada cenário e replicação. Por isso a mesma
+  semente dá sorteios diferentes dos da versão 0.0.5; dentro desta versão, os resultados são
+  reproduzíveis.
+
+### Modelos existentes
 
 Para trazer um modelo existente:
 
@@ -102,16 +128,17 @@ ecosim_studio/
 ├── pyproject.toml         metadados do pacote (PyPI: ecosim-studio)
 ├── run_studio.py          executa a partir do código-fonte, sem instalar
 ├── ecosim_studio/
-│   ├── cli.py             comando ecosim-studio / python -m ecosim_studio
+│   ├── cli.py             comandos ecosimstudio e ecosim-studio / python -m ecosim_studio
 │   ├── server.py          servidor HTTP (http.server) + rotas da API JSON
 │   ├── projects.py        projetos, leitura/gravação de model.json e scenarios.json,
 │   │                      teste de distribuições (var_dist)
 │   ├── codegen.py         geração dos esqueletos agents/ e spaces/
 │   ├── codegen_templates.json  texto dos esqueletos (linhas de código, comentários, mensagens)
+│   ├── migrate.py         conversão de projetos escritos para o EcoSimpy
 │   ├── runner.py          executa uma simulação num subprocesso
 │   ├── results.py         execuções (início, estado, cancelamento) e dados do dashboard
 │   └── static/            index.html, app.css, app.js, charts.js (SVG, sem dependências)
-├── tests/test_studio.py   python -m unittest discover -s tests -v
+├── tests/                 python -m unittest discover -s tests -v
 └── workspace/             criado na primeira execução
     ├── projects/<nome>/   projetos copiados ou criados aqui
     ├── projects.json      projetos registrados no lugar (--link)
@@ -120,7 +147,7 @@ ecosim_studio/
         └── runs/*.parquet  um arquivo por observador
 ```
 
-Um **projeto** é uma pasta de modelo EcoSimpy com `agents/` e `spaces/`, igual a
+Um **projeto** é uma pasta de modelo ABMEcoSim com `agents/` e `spaces/`, igual a
 `models/Kaldor_Schumpeter`. Os arquivos de modelo e de cenários **não precisam estar em `models/` e
 `scenarios/`**. A aplicação procura arquivos `.json` em qualquer subpasta do projeto, até 5 níveis,
 e os classifica pelo conteúdo:
@@ -148,7 +175,8 @@ notebook, a execução:
 
 - grava um `config_resolved.json` que aponta `runs/`, `results/` e `analisys/` para a pasta da
   execução, sem tocar no projeto, e `models`/`scenarios` para as pastas dos arquivos escolhidos;
-- fixa as sementes do numpy, do `random`, de `sim.random` e de `sim.shock_seed`;
+- passa a semente escolhida à simulação, que fixa as do numpy, do `random` e de `sim.random` em cada
+  replicação (também quando o `model.json` tem uma semente), e define `sim.shock_seed`;
 - registra em `metadata.json` os observadores e seus parquets.
 
 ## Notas
@@ -157,14 +185,14 @@ notebook, a execução:
   normal, uniforme, exponencial, log-normal, beta, gama, triangular (contínuas) ou Bernoulli,
   binomial, Poisson, inteiros uniformes, multinomial, choice (discretas). Cada parâmetro tem seu
   próprio campo (listas como `[0.2, 0.3, 0.5]`; campo vazio usa o valor padrão), e a variável é
-  gravada no formato do `probDistributions` do EcoSimpy 0.2, que sorteia o valor sem avaliar
+  gravada no formato do `probDistributions` do ABMEcoSim, que sorteia o valor sem avaliar
   código: `"var_dist": {"distribution": "gamma", "parameters": {"shape": 2.0, "scale": 1.0}}`.
   Os parâmetros têm os nomes das funções `np.random` do numpy; passar o mouse sobre um campo
   mostra o seu significado. *Custom expression (np)* mantém qualquer outra expressão como texto
-  (formato antigo, ainda avaliado pelo EcoSimpy). Quando um arquivo de cenários ainda tem textos
+  (formato antigo, ainda avaliado pelo ABMEcoSim). Quando um arquivo de cenários ainda tem textos
   `np.random.<distribuição>(...)`, *Convert to new format* os reescreve como descrições. Uma
   conversão só é mantida se sortear os mesmos valores com as mesmas sementes. A multinomial devolve
-  um vetor, não um número. O botão *Test* sorteia 2000 valores, como o EcoSimpy faz, e mostra
+  um vetor, não um número. O botão *Test* sorteia 2000 valores, como o ABMEcoSim faz, e mostra
   média, desvio, faixa e a parcela de negativos. O teste serve para pegar, por exemplo, uma normal
   com `loc=1.55, scale=1.0` que gera γ negativo.
 - **Esqueleto**: por padrão vai para `skeleton/` dentro do projeto e não substitui o código do
@@ -189,4 +217,13 @@ Para testar localmente: `python -m build && python -m twine check dist/*`.
 
 ## Licença
 
-GPL-3.0-only, como o EcoSimpy. Veja [LICENSE](LICENSE).
+O EcoSimStudio é distribuído sob a GPL-3.0-only, como o ABMEcoSim. Veja [LICENSE](LICENSE).
+
+O que isso significa para os seus modelos:
+
+- O código gerado importa o ABMEcoSim. Se você **distribuir** um modelo (publicar ou entregar a
+  outra pessoa), distribua também o código-fonte sob a GPL-3.0.
+- Usar um modelo você mesmo, ou dentro da sua instituição, não cria obrigação de publicá-lo.
+- Resultados de simulação, tabelas e figuras não são afetados: são seus, nos termos que quiser.
+
+Isto é um resumo, não aconselhamento jurídico; vale o texto da licença.
