@@ -145,7 +145,7 @@ class Workflow(test_workflow.Case):
         self.assertEqual(without_places(found[1]), without_places(found[0]))
         self.assertEqual({k: found[1]['metadata']['documents'][0][k] for k in ('path', 'format')},
                          {'path': MAIN, 'format': 'markdown'})
-        self.assertIn('Markdown with LaTeX equations', str(self.jobs(root)[0]))
+        self.assertIn('Markdown with LaTeX equations', str(next(j for j in self.jobs(root) if j['stage'] == 'intake')))
 
 
 if __name__ == '__main__':

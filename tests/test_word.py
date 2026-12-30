@@ -170,7 +170,7 @@ class Workflow(test_workflow.Case):
         for name in ('model.docx', 'model.odt'):
             self.assertEqual(without_places(found[name]), without_places(found['model.tex']))
             self.assertEqual(found[name]['metadata']['documents'][0]['path'], f'docs/source/{name}')
-        self.assertIn('converted to LaTeX', str(self.jobs(root)[0]))
+        self.assertIn('converted to LaTeX', str(next(j for j in self.jobs(root) if j['stage'] == 'intake')))
 
     def test_continue_without_lost_formulas(self):
         root = small.new(self.folder / 'model', tex=False)
