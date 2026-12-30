@@ -27,6 +27,7 @@ class Ledger:
 
     def start_period(self):
         self.records = []   # (transaction, payer, receiver, amount)
+        self.unpaid = {}    # transaction -> [number, first payer, amount missing]
         self.flows = {}     # (sector, account, flow row) -> amount
         self.changes = {}   # (agent name, instrument, side) -> change of the stock
 
@@ -74,6 +75,10 @@ class Ledger:
                 key = (agent.name, effect['instrument'], effect['side'])
                 self.changes[key] = self.changes.get(key, 0) + change
             self._record(transaction, rule, payer, receiver, amount, effects)
+        if amount < asked:
+            entry = self.unpaid.setdefault(transaction, [0, payer.name, 0.0])
+            entry[0] += 1
+            entry[2] += asked - amount
         status = 'paid' if amount == asked else 'partly_paid' if amount > 0 else 'unpaid'
         return Payment(amount, status)
 

@@ -58,8 +58,13 @@ SECRET_RE = re.compile(r'KEY|TOKEN|SECRET|PASSW|CREDENTIAL|AUTH|ANTHROPIC|CLAUDE
 
 
 def clean_environment(**more):
-    """Environment for generated code: without anything that looks like a key."""
-    return {**{k: v for k, v in os.environ.items() if not SECRET_RE.search(k)}, **more}
+    """Environment for generated code: without anything that looks like a key.
+
+    One thread for linear algebra: NumPy otherwise reserves memory for every processor core,
+    which can exceed the memory limit before the model starts.
+    """
+    return {'OMP_NUM_THREADS': '1', 'OPENBLAS_NUM_THREADS': '1',
+            **{k: v for k, v in os.environ.items() if not SECRET_RE.search(k)}, **more}
 
 
 def _is_running(status):

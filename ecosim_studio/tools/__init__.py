@@ -123,6 +123,10 @@ class Toolbox:
                        '--memory-limit', str(MEMORY_GB)]
             if items:
                 command += ['--items', ','.join(items)]
+            aside = generate.outdated_tests(self.root, spec)
+            if aside:
+                command += ['--without', ','.join(
+                    t.removeprefix('tests/').replace('.py: ', '.') for t in aside)]
             try:
                 done = subprocess.run(command, cwd=str(APP_DIR), capture_output=True, text=True,
                                       env=clean_environment(PYTHONDONTWRITEBYTECODE='1'),
@@ -136,7 +140,11 @@ class Toolbox:
                 technical=done.stderr[-1500:])])
         if result.get('timeout'):
             raise ProjectError('TIMEOUT', f'The tests took more than {timeout_s} seconds')
-        return answer(result['findings'], passed=result['passed'], failed=result['failed'])
+        findings = result['findings'] + [finding(
+            'UN-07', 'warning', 'A test is set aside, because its equation or phase has changed since '
+            'it was written. The verifier calculates it again at the verify stage', technical=t)
+            for t in aside]
+        return answer(findings, passed=result['passed'], failed=result['failed'])
 
     # runs -----------------------------------------------------------------
 

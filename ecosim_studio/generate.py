@@ -16,7 +16,7 @@ from pathlib import Path
 
 from . import __version__
 from .project import (HERE, STATE, backup, digest, finding, read_json, write_json, write_text)
-from .spec import Spec, require_approved
+from .spec import SWITCHING_PRICES, Spec, require_approved
 
 TEMPLATE = HERE / 'model_template'
 MODEL_DATA = 'utils/model_data.py'
@@ -213,10 +213,30 @@ def model_data(spec):
             'space': m['space_name'], 'demand': m['demand_side'], 'supply': m['supply_side'],
             'rule': m['matching']['rule'],
             'partners_observed': m['matching'].get('partners_observed'),
+            'better_offer': m['matching'].get('better_offer', 'lower'),
+            'keeps_partner': m['matching'].get('keeps_partner',
+                                               m['matching']['rule'] == 'partner_switching'),
+            'observed_per': m['matching'].get('observed_per', 'buyer'),
+            'switching': _switching(spec, m),
+            'demand_order': m.get('rationing', {}).get('demand_order', 'random'),
+            'residual_demand': m.get('rationing', {}).get('residual_demand', 'try_observed_partners'),
             'price_rule': m['price_rule'],
             'budget_limited': m.get('rationing', {}).get('budget_limited', False),
             'settled_at_once': spec.settled_at_once(m)} for m in spec.data['markets']},
     }
+
+
+def _switching(spec, market):
+    """Where the market finds its switching equation. The prices are those of two offers."""
+    equation = spec.equations.get(market['matching'].get('switching_equation'))
+    if equation is None or market['matching']['rule'] != 'partner_switching':
+        return None
+    owner, name = equation['id'].split('.')
+    result = equation['output']['variable']
+    return {'class': equations_class(owner), 'function': name,
+            'result': result.split('.')[1] if result.split('.')[0] == market['id'] else None,
+            'inputs': {i['name']: None if i['name'] in SWITCHING_PRICES else i['variable']
+                       for i in equation['inputs']}}
 
 
 def model_data_source(spec):
@@ -282,7 +302,7 @@ def skeletons(spec):
     """{path: source} of equations, agents, markets, start file and README."""
     files = {}
     owners = {}
-    for e in spec.data['equations']:
+    for e in spec.coded_equations():
         owners.setdefault(e['owner'], []).append(e)
     for a in spec.data['agents']:
         owners.setdefault(a['id'], [])
@@ -359,7 +379,7 @@ def equation_tests(spec):
              'class EquationExamples(unittest.TestCase):',
              '    def check(self, result, expected):',
              '        self.assertLessEqual(abs(result - expected), 1e-5 * max(1, abs(expected)))']
-    for e in spec.data['equations']:
+    for e in spec.coded_equations():
         owner, name = e['id'].split('.')
         if e['examples']:
             lines += ['', f'    def test_{owner}_{name}(self):',
@@ -617,6 +637,8 @@ def used_items(spec, path, name, node):
     if folder == 'agents/equations':
         e = spec.equations.get(equation_of(node))
         return {e['id']: digest([e['inputs'], e['output'], e['cases'], e['latex']])} if e else {}
+    if folder == 'tests':
+        return _described_items(spec, node)
     found = {}
     if folder == 'spaces' and module in spec.markets:
         found[module] = digest({k: v for k, v in spec.markets[module].items() if k != 'provenance'})
@@ -641,6 +663,58 @@ def used_items(spec, path, name, node):
                 m = spec.markets[part.value]
                 found[m['id']] = digest([m['demand_side'], m['supply_side'], m['price_rule'],
                                          spec.settled_at_once(m)])
+    return found
+
+
+def _described_items(spec, node):
+    """Equations and phases that a test names in its docstring, with what they calculate."""
+    def meaning(e):
+        return [e['inputs'], e['output'], e['cases']]
+    found, phases = {}, {p['id']: p for p in spec.phases}
+    for name in re.findall(r'\w+(?:\.\w+)?', ast.get_docstring(node) or ''):
+        if name in spec.equations:
+            found[name] = digest(meaning(spec.equations[name]))
+        elif name in phases:
+            actions = phases[name]['actions']
+            found[name] = digest([[[a['uses'], a.get('ref')] for a in actions],
+                                  [meaning(spec.equations[a['ref']]) for a in actions
+                                   if a['uses'] == 'equation' and a.get('ref') in spec.equations]])
+    return found
+
+
+def describe_old_tests(root, spec):
+    """Manifests before version 0.5.1 do not say what a test describes; ``spec`` is the
+    specification for which the tests were written."""
+    path = Path(root) / MANIFEST
+    manifest = read_json(path) or {'files': []}
+    names = {f'{f["path"]}: {u["name"]}' for f in manifest['files'] for u in f['units']
+             if f['path'].startswith('tests/') and not u['depends_on']
+             and (Path(root) / f['path']).is_file()}
+    if names:
+        record_use(root, spec, names)
+
+
+def outdated_tests(root, spec):
+    """['tests/test_more.py: More.test_output', ...]: tests by Claude whose items have changed.
+
+    A test that the user wrote or edited is never set aside.
+    """
+    found = []
+    for file in (read_json(Path(root) / MANIFEST) or {'files': []})['files']:
+        path = file['path']
+        if not path.startswith('tests/') or path == 'tests/test_equations.py' or \
+                not (Path(root) / path).is_file():
+            continue
+        try:
+            nodes = units((Path(root) / path).read_text(encoding='utf-8'))
+        except SyntaxError:
+            continue
+        for u in file['units']:
+            node = nodes.get(u['name'])
+            if node is not None and u['name'].split('.')[-1].startswith('test') and \
+                    u['written'] == digest(ast.dump(node)) and \
+                    changed_items(spec, path, u['name'], node, u['depends_on']):
+                found.append(f'{path}: {u["name"]}')
     return found
 
 

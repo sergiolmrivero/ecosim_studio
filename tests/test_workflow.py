@@ -61,6 +61,46 @@ class Case(unittest.TestCase):
         return root
 
 
+class OptionalQuestions(Case):
+    """Questions that need no answer; found with real Claude agents (SPEC-03)."""
+
+    def setUp(self):
+        super().setUp()
+        self.root = small.new(self.folder / 'model')
+        workflow.consent(self.root, 'Test')
+        for stage in ('intake', 'formalize'):
+            self.assertEqual(self.stage(self.root, stage), 'done', self.events)
+        self.assertEqual(self.stage(self.root, 'check', 'optional'), 'done',
+                         self.details(self.root, 'check'))
+
+    def answer(self, option):
+        data = spec.load(self.root)
+        spec.decide(data, 'markup', option, 'Test')
+        write_json(self.root / SPEC, data)
+
+    def test_open_question_is_reported_and_does_not_stop(self):
+        self.assertIn('Still open: ', self.details(self.root, 'check')['message'])
+        self.assertEqual(self.approve(self.root), 'done')
+
+    def test_an_answer_cannot_be_skipped(self):
+        self.answer('change')
+        self.assertEqual(self.state(self.root, 'check'), 'stale')
+        with self.assertRaisesRegex(ProjectError, 'needs'):
+            self.approve(self.root)
+        self.assertEqual(self.stage(self.root, 'check'), 'done', self.details(self.root, 'check'))
+        price = next(e for e in spec.load(self.root)['equations'] if e['id'] == 'firm.price')
+        self.assertEqual(price['cases'][0]['expression'], 'markup + wage / productivity')
+        self.assertEqual(self.jobs(self.root)[-1]['role'], 'model-reviewer')
+        self.assertEqual(self.approve(self.root), 'done')
+
+    def test_an_answer_that_changes_nothing_needs_no_second_review(self):
+        self.answer('keep')
+        before = len(self.jobs(self.root))
+        self.assertEqual(self.stage(self.root, 'check'), 'done')
+        self.assertEqual([j['role'] for j in self.jobs(self.root)[before:]], ['document-reader'])
+        self.assertEqual(self.approve(self.root), 'done')
+
+
 class WholeWorkflow(Case):
     def test_all_stages(self):
         """WF-01, WF-02, AGT-02, AGT-05, AGT-08, SAF-03, SAF-04."""

@@ -23,7 +23,7 @@ from types import SimpleNamespace
 from .. import expressions, generate
 from ..project import finding
 from ..runner import limit_memory
-from ..spec import HAND, Spec, boundary_inputs, close, load, sample_inputs
+from ..spec import HAND, Spec, boundary_inputs, close, initial_value, load, sample_inputs
 
 SAMPLES = 200
 
@@ -112,7 +112,7 @@ def check_equation(spec, equation, function, result):
 
 
 def check_equations(spec, items, result):
-    for equation in spec.data['equations']:
+    for equation in spec.coded_equations():
         if items and equation['id'] not in items:
             continue
         owner, name = equation['id'].split('.')
@@ -139,14 +139,20 @@ def check_matching(spec, market, result):
     rule_name = market['matching']['rule']
     if rule_name not in RULES:
         return
-    problem = None
+    problem, lower = None, market['matching'].get('better_offer', 'lower') == 'lower'
     for seed in range(30):
         rng = random.Random(seed)
-        demands = [Order(f'b{i}', rng.randint(0, 5), 1.0) for i in range(rng.randint(0, 20))]
-        offers = [Order(f's{i}', rng.randint(0, 9), 1.0) for i in range(rng.randint(0, 6))]
+        demands = [Order(SimpleNamespace(name=f'b{i}'), rng.randint(0, 5), 1.0)
+                   for i in range(rng.randint(0, 20))]
+        offers = [Order(SimpleNamespace(name=f's{i}'), rng.randint(0, 9), rng.uniform(0.5, 1.5))
+                  for i in range(rng.randint(0, 6))]
+        partners = {f'b{i}': f's{rng.randint(0, 5)}' for i in range(20)}
         wanted, offered = [d.quantity for d in demands], [o.quantity for o in offers]
         bought, sold = {id(d): 0 for d in demands}, {id(o): 0 for o in offers}
-        for demand, offer in RULES[rule_name](None).meetings(demands, offers, rng):
+        for demand, offer in RULES[rule_name](
+                None, lower=lower, partners=partners, probability=lambda new, old: 0.5,
+                per_unit=market['matching'].get('observed_per') == 'unit').meetings(
+                    demands, offers, rng):
             quantity = min(demand.quantity, offer.quantity)
             demand.quantity -= quantity
             offer.quantity -= quantity
@@ -162,6 +168,48 @@ def check_matching(spec, market, result):
             break
     result.add(problem and finding('UN-05', 'blocking', problem, [market['id']],
                                    technical=f'matching rule {rule_name}, seed {seed}'))
+
+
+DRAWS, SWITCHING_TOLERANCE = 100_000, 0.01
+
+
+def check_switching(spec, market, result):
+    """UN-05: buyers change to a price 20% better as often as the equation says."""
+    from agents import equations
+    from spaces.market import Order
+    from spaces.matching import RULES
+    from utils import model_data
+    matching = market['matching']
+    if matching['rule'] != 'partner_switching':
+        return
+    rule, equation = model_data.MARKETS[market['id']]['switching'], \
+        spec.equations[matching['switching_equation']]
+    old, new = 1.0, 0.8 if matching['better_offer'] == 'lower' else 1.2
+    example = equation['examples'][0]['inputs'] if equation['examples'] else {}
+    values = {}
+    for name, variable in rule['inputs'].items():
+        value = initial_value(spec, variable) if variable else None
+        values[name] = value if value is not None else example.get(name, 1.0)
+    values.update(new_price=new, old_price=old)
+    function = getattr(getattr(equations, rule['class']), rule['function'])
+    try:
+        expected = min(max(expressions.calculate_cases(equation['cases'], values), 0), 1)
+        chance = function(**values)
+    except (expressions.ExpressionError, NotImplementedError):
+        return  # reported with the equation itself
+    offers = [Order(SimpleNamespace(name='old'), DRAWS, old), Order(SimpleNamespace(name='new'), DRAWS, new)]
+    demands = [Order(SimpleNamespace(name=i), 1, None) for i in range(DRAWS)]
+    rule, changed = RULES['partner_switching'](
+        None, lower=matching['better_offer'] == 'lower', partners=dict.fromkeys(range(DRAWS), 'old'),
+        probability=lambda new_price, old_price: chance), 0
+    for demand, offer in rule.meetings(demands, offers, random.Random(1)):
+        demand.quantity = 0  # bought
+        changed += offer.agent.name == 'new'
+    share = changed / DRAWS
+    result.add(None if abs(share - expected) <= SWITCHING_TOLERANCE else finding(
+        'UN-05', 'blocking', f'{market["space_name"]}: for a price 20% better, {share:.1%} of the buyers '
+        f'change the seller. The equation says {expected:.1%}', [market['id'], equation['id']],
+        measured=share, threshold=expected))
 
 
 def check_payment(spec, transaction, result):
@@ -230,7 +278,7 @@ def _means(model_data, agent, transaction):
 # tests written into the project
 # ----------------------------------------------------------------------
 
-def run_project_tests(project, items, result):
+def run_project_tests(project, items, result, without=()):
     """UN-07: the tests in tests/, in economic words where they name an equation."""
     if not (project / 'tests').is_dir():
         return
@@ -240,12 +288,14 @@ def run_project_tests(project, items, result):
         for test in tests:
             if isinstance(test, unittest.TestSuite):
                 collect(test)
+            elif test.id() in without:
+                continue
             elif not items or any(i in (inspect.getdoc(getattr(
                     test, getattr(test, '_testMethodName', ''), None)) or '') for i in items):
                 suite.addTest(test)
     collect(unittest.TestLoader().discover(str(project / 'tests')))
     outcome = unittest.TextTestRunner(stream=io.StringIO(), verbosity=0).run(suite)
-    known = {i for f in result.findings for i in f['items']}
+    known = {i for f in result.findings if f['severity'] == 'blocking' for i in f['items']}
     result.passed += outcome.testsRun - len(outcome.failures) - len(outcome.errors)
     for test, trace in outcome.failures + outcome.errors:
         text = test.shortDescription() or test.id()
@@ -261,6 +311,7 @@ def main(argv=None):
     parser.add_argument('--project', required=True)
     parser.add_argument('--out', required=True)
     parser.add_argument('--items', default='')
+    parser.add_argument('--without', default='', help='tests that are out of date')
     parser.add_argument('--time-limit', type=float, default=300)
     parser.add_argument('--memory-limit', type=float, default=4)
     args = parser.parse_args(argv)
@@ -287,10 +338,11 @@ def main(argv=None):
     for market in spec.data['markets']:
         if not items or market['id'] in items:
             check_matching(spec, market, result)
+            check_switching(spec, market, result)
     for transaction in spec.data['transactions']:
         if not items or transaction['id'] in items:
             check_payment(spec, transaction, result)
-    run_project_tests(project, items, result)
+    run_project_tests(project, items, result, set(args.without.split(',')))
     write({'findings': result.findings, 'passed': result.passed, 'failed': result.failed})
     return 0
 

@@ -24,6 +24,8 @@ class NationalAccounts(ModelObject, Space):
         self._stocks = self._read_stocks()
         self._folder = None
         self._gaps = []
+        self._trouble = []
+        self._in_debt = {n for n, worth in self._net_worth().items() if worth < 0}
         self._write('balance_sheet_initial.csv', self.balance_sheet())
 
     @property
@@ -53,6 +55,29 @@ class NationalAccounts(ModelObject, Space):
             key = (instrument, model_data.SECTORS[agent.type])
             totals[key] = totals.get(key, 0) + (value if side == 'asset' else -value)
         return totals
+
+    def _net_worth(self):
+        """{agent name: net worth} of all agents with an account."""
+        worth = {}
+        for (name, instrument, side), value in self._stocks.items():
+            agent = self.simulation.agents[name]
+            unit_value = model_data.INSTRUMENTS[instrument]['unit_value'].get(agent.type)
+            if unit_value:
+                owner, variable = unit_value
+                value *= getattr(self.economy if owner == 'model' else agent, variable)
+            worth[name] = worth.get(name, 0) + (value if side == 'asset' else -value)
+        return worth
+
+    def _note_trouble(self, period, limit):
+        """Payments not made, and agents whose net worth has turned negative since the start."""
+        for transaction, (number, payer, amount) in self.ledger_book.unpaid.items():
+            self._trouble.append([period, 'unpaid', transaction, number, payer, amount])
+        found = {}
+        for name, worth in self._net_worth().items():
+            if worth < -limit and name not in self._in_debt:
+                entry = found.setdefault(self.simulation.agents[name].type, [0, name, worth])
+                entry[0] += 1
+        self._trouble += [[period, 'net_worth', kind, *entry] for kind, entry in found.items()]
 
     def balance_sheet(self):
         """Rows: instruments and net worth. Columns: sectors and their sum."""
@@ -124,6 +149,7 @@ class NationalAccounts(ModelObject, Space):
                 if not abs(gap) <= limit:  # also true for "not a number"
                     self._gaps.append([period, code, place, gap, limit, self._explain(gap, limit)])
         self.accounting_gap = float(worst)
+        self._note_trouble(period, limit)
         if period == 0:
             self._write('flow_matrix_initial.csv', flows)
         if period == int(self.economy.no_of_steps) - 1:
@@ -131,6 +157,8 @@ class NationalAccounts(ModelObject, Space):
             self._write('balance_sheet_final.csv', balance)
             self._write('gaps.csv', [['period', 'code', 'place', 'gap', 'tolerance', 'payments'],
                                      *self._gaps])
+            self._write('solvency.csv', [['period', 'kind', 'item', 'number', 'example', 'amount'],
+                                         *self._trouble])
         self.ledger_book.start_period()
 
     def _explain(self, gap, limit):

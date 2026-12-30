@@ -4,6 +4,7 @@ from pathlib import Path
 
 from ..project import ProjectError, blocking, finding, read_json, write_json
 from ..spec import content_hash
+from .. import calibration
 from . import runs
 
 REPORTS = 'results/verification'
@@ -105,8 +106,12 @@ def _run_groups(box, spec, tell):
     findings += runs.phase_order(folder, spec)
     groups = [_group('accounting', findings, 6 * len(tables))]
     groups.append(_group('reproducibility', _reproducible(box, spec, done, states, scenario), 4))
-    groups.append(_group('economic', runs.values_possible(folder, spec) + runs.activity(folder, spec),
-                         2))
+    economic = [runs.values_possible(folder, spec), runs.solvency(folder, spec),
+                runs.stable(folder, spec), runs.activity(folder, spec)]
+    steady = calibration.steady_values(box.root, spec)
+    if steady:
+        economic.append(runs.near_steady_state(folder, spec, steady))
+    groups.append(_group('economic', [f for part in economic for f in part], len(economic)))
     return groups, execution
 
 
@@ -130,7 +135,7 @@ def _reproducible(box, spec, done, states, scenario):
             findings.append(finding(code, 'blocking', f'{text}. First difference: {variable} of '
                                     f'{entity}, period {period + 1}', period=period))
     random_model = any(v['initial']['type'] == 'distribution' for v in spec.data['variables']) or \
-        any(m['matching']['rule'] == 'random' for m in spec.data['markets'])
+        bool(spec.data['markets'])  # every matching rule draws at random
     if states['other'] != 'done':
         findings.append(finding('RP-02', 'blocking', 'The run with another seed failed'))
     elif random_model and runs.first_difference(

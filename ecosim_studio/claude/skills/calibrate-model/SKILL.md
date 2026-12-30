@@ -26,7 +26,9 @@ Numbers come from the calibration program, never from you. You prepare the reque
    | Effect of a parameter is of interest | `parameter_sweep` |
    | Targets are moments of data | `simulation_estimation`, if a routine is installed |
 
-   This version offers `direct_assignment`. If another routine is needed, say so in a finding.
+   This version offers `direct_assignment` and `steady_state`. If another routine is needed, say so in a finding.
+
+   For `steady_state` the request contains `growth_rate`, the growth of prices per period; `targets`, values that the steady state must have, such as `{"labor_market.unemployment_rate": 0.08}`; and `unknowns`, only for values that the specification gives but that you want to compare. All variables marked `calibrated` that have no value or target are solved. Do not write a program or calculate a value: the program solves the equations of the specification.
 
 3. Give each assigned value its source: article and table, data series and period, or "assumption of the user". Check in the source whether a number is a rate per year or per period, and a variance or a standard deviation.
 4. Propose distributions where agents should differ. Use lognormal for positive quantities. For financial stocks draw one side only.
@@ -43,7 +45,7 @@ Request, report, and through the program `scenarios/scenarios.json`.
 
 ## Checks
 
-CA-01 to CA-10; `validate_config`; initial balance sheet within the tolerance.
+CA-01 to CA-10; the user accepts a calculated steady state before the next stage; `validate_config`; initial balance sheet within the tolerance.
 
 ## Stop and ask the user when
 

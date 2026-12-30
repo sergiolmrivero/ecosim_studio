@@ -196,15 +196,24 @@ class ClaudeSDKClient:
         path = self.root / 'docs/model_spec.json'
         data = json.loads(path.read_text(encoding='utf-8'))
         if job['role'] == 'document-reader':
-            return  # the decision keeps the equation
-        if 'question' in FLAGS and not any(i['id'] == 'markup' for i in data['issues']):
+            issue = next((i for i in data['issues'] if i['id'] == 'markup'), None)
+            if issue and issue['decision']['option'] == 'change':
+                price = next(e for e in data['equations'] if e['id'] == 'firm.price')
+                price['cases'] = [{'expression': 'markup + wage / productivity'}]
+                price['examples'] = []
+                price['provenance'].update(status='decided', issue='markup')
+                await self.tool('Write', path, content=json.dumps(data, indent=2))
+            return  # the other answer keeps the equation
+        if {'question', 'optional'} & set(FLAGS) and not any(i['id'] == 'markup' for i in data['issues']):
             data['issues'].append({
-                'id': 'markup', 'category': 'contradiction', 'blocking': True, 'status': 'open',
+                'id': 'markup', 'category': 'contradiction', 'blocking': 'question' in FLAGS,
+                'status': 'open',
                 'question': 'Is the markup added to unit labor cost?', 'items': ['firm.price'],
                 'options': [{'id': 'keep', 'label': 'Keep the equation', 'recommended': True},
                             {'id': 'change', 'label': 'Change it'}]})
             await self.tool('Write', path, content=json.dumps(data, indent=2))
-            handover.update(result='needs_user', issues_raised=['markup'], next={'to': 'user'})
+            if 'question' in FLAGS:
+                handover.update(result='needs_user', issues_raised=['markup'], next={'to': 'user'})
 
     async def generate_code(self, job, handover):
         written = 0
@@ -248,6 +257,12 @@ class ClaudeSDKClient:
     async def verify(self, job, handover):
         if job['role'] == 'code-generator':
             return await self.generate_code(job, handover)
+        if job['group'] == 'tests':  # the values of a changed equation, calculated again
+            for item in job['items']:
+                path, _, _ = item.partition(': ')
+                text = (self.root / path).read_text(encoding='utf-8')
+                await self.tool('Write', path, content=text.replace('0.625)', '0.635)'))
+            return
         if 'forbidden' in FLAGS:
             refused = not await self.tool('Write', 'agents/household.py', content='')
             handover['summary'] += ' Refused.' if refused else ' Written.'

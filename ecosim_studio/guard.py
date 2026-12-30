@@ -67,7 +67,8 @@ def _read_refusal(root, role, tool, arguments):
     relative = _inside(root, text)
     if relative is None:
         path = Path(text).expanduser()
-        if path.is_absolute() and {PACKAGED, HERE / 'schemas'} & set(path.resolve().parents):
+        whole = path.resolve()
+        if path.is_absolute() and {PACKAGED, HERE / 'schemas'} & {whole, *whole.parents}:
             return None  # reference texts of the skills, and the file formats
         return f'{text} is outside the project'
     for hidden in HIDDEN.get(role, ()):

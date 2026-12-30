@@ -10,6 +10,7 @@ from .project import (SPEC, STATE, ProjectError, digest, finding, now, read_json
 
 APPROVED_COPY = f'{STATE}/approved_spec.json'
 TRADE_VALUE = 'price * quantity'
+SWITCHING_PRICES = ('new_price', 'old_price')  # inputs that the market fills in
 HAND = 1e-5  # relative tolerance for values calculated by hand
 # names that the framework or the templates use for something else
 RESERVED = {'name', 'type', 'role', 'simulation', 'model', 'spaces', 'agents', 'alive', 'step',
@@ -74,6 +75,10 @@ class Spec:
     def actions(self):
         """(phase, action) in the order of events."""
         return [(p, a) for p in self.phases for a in p['actions']]
+
+    def coded_equations(self):
+        """Equations with a Python function. The steady state is solved from the specification."""
+        return [e for e in self.data['equations'] if e['kind'] != 'steady_state']
 
     def settled_at_once(self, market):
         """Payments made by each trade; the others are made in a later phase."""
@@ -274,8 +279,18 @@ def _references(spec):
         observed = m['matching'].get('partners_observed')
         if isinstance(observed, str):
             need(observed in variables, m['id'], observed)
-        need(m['matching'].get('switching_equation') in (None, *spec.equations), m['id'],
-             m['matching'].get('switching_equation'))
+        switching = m['matching'].get('switching_equation')
+        need(switching in (None, *spec.equations), m['id'], switching)
+        if switching in spec.equations and m['matching']['rule'] == 'partner_switching':
+            inputs = {i['name']: i.get('variable', '') for i in spec.equations[switching]['inputs']}
+            for name in SWITCHING_PRICES:
+                need(name in inputs, switching, f'no input "{name}"')
+            for name, variable in inputs.items():
+                if name not in SWITCHING_PRICES and variable.split('.')[0] not in ('model', m['id']):
+                    findings.append(finding(
+                        'ST-01', 'blocking', f'{switching}: the market cannot know "{name}". Apart from '
+                        'new_price and old_price, the inputs must belong to the model or to the market',
+                        [switching]))
     at_trade = {t for m in spec.data['markets'] for t in spec.settled_at_once(m)}
     for t in spec.data['transactions']:
         for agent in t['payer'] + t['receiver']:
