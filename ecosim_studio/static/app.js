@@ -1428,6 +1428,45 @@
         await loadProjects(p.name);
       } catch (e) { fail(e); }
     });
+    // folder window: the browser does not tell where a folder is, so the server lists the folders
+    const dFolder = $('#dlg-folder');
+    let openFolder = null, asked = 0;
+    async function showFolder(path) {
+      const request = asked += 1;
+      try {
+        const r = await api('GET', `/api/folders?${qs({ path })}`);
+        if (request !== asked) return; // a later click was faster
+        openFolder = r.path;
+        $('#folder-path').textContent = r.path;
+        $('#folder-up').disabled = !r.parent;
+        $('#folder-up').onclick = () => showFolder(r.parent);
+        $('#folder-places').replaceChildren(...r.places.map((p) => h('button', { class: 'btn ghost small', type: 'button', text: p.name, title: p.path, on: { click: () => showFolder(p.path) } })));
+        $('#folder-list').replaceChildren(...(r.folders.length ? r.folders.map((f) => h('button', { type: 'button', on: { click: () => showFolder(f.path) } },
+          h('span', { text: f.name }), f.model ? h('span', { class: 'badge', text: 'model' }) : null)) : [h('p', { class: 'muted', text: 'No folders in here' })]));
+        $('#folder-list').scrollTop = 0;
+        $('#folder-problem').classList.add('hidden');
+      } catch (e) {
+        $('#folder-problem').textContent = e.message;
+        $('#folder-problem').classList.remove('hidden');
+      }
+    }
+    document.querySelectorAll('[data-browse]').forEach((b) => b.addEventListener('click', () => {
+      const field = document.getElementById(b.dataset.browse);
+      $('#folder-title').textContent = b.dataset.title;
+      dFolder.returnValue = '';
+      dFolder.onclose = () => {
+        if (dFolder.returnValue !== 'ok' || !openFolder) return;
+        field.value = openFolder;
+        localStorage.setItem(`studio.folder.${field.id}`, openFolder);
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+      };
+      dFolder.showModal();
+      showFolder(field.value.trim() || localStorage.getItem(`studio.folder.${field.id}`) || '');
+    }));
+    $('#folder-cancel').addEventListener('click', () => dFolder.close('cancel'));
+    // plain buttons, so that Enter in a field means Import or Export and not Cancel
+    document.querySelectorAll('[data-cancel]').forEach((b) => b.addEventListener('click', () => b.closest('dialog').close('cancel')));
+
     const dImp = $('#dlg-import-project');
     $('#btn-import-project').addEventListener('click', () => { dImp.returnValue = ''; dImp.showModal(); });
     dImp.addEventListener('close', async () => {

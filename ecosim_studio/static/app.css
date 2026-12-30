@@ -387,6 +387,17 @@ body.has-job #toasts { bottom: 70px; }
 
 /* Document tab */
 .two-columns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+.with-button { display: flex; gap: 8px; }
+.with-button input { flex: 1; min-width: 0; }
+.with-button .btn { flex: none; }
+.folder-list { display: flex; flex-direction: column; height: min(320px, 45vh); overflow: auto; border: 1px solid var(--border); border-radius: 8px; }
+.folder-list button { display: flex; gap: 8px; align-items: center; padding: 6px 12px; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.folder-list button:hover { background: var(--series-1-wash); }
+.folder-list button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.folder-list p { margin: 12px; }
+.pick { border: 1px dashed var(--border); border-radius: 8px; padding: 4px 12px 8px; }
+.pick .spec-row > span { min-width: 0; overflow-wrap: anywhere; }
+.dialog-form .pick label.btn { display: inline-flex; }
 .drop.over { border-color: var(--accent); background: var(--series-1-wash); }
 .page-sheet { max-height: 72vh; overflow: auto; background: var(--surface-2); border-radius: 8px; }
 .page-image { position: relative; }

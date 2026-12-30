@@ -65,10 +65,31 @@
     </form>
   </dialog>
 
+  <dialog id="dlg-from-document">
+    <form method="dialog" class="dialog-form">
+      <h3>Start from a model document</h3>
+      <div class="drop pick">
+        <div class="spec-row">
+          <input type="file" multiple class="visually-hidden" id="start-files">
+          <label class="btn primary" for="start-files">Browse…</label>
+          <span id="start-chosen" aria-live="polite"></span>
+        </div>
+        <p class="muted small">Choose a LaTeX file, a PDF, or a ZIP archive with all files, or drop it here. For a LaTeX document in several folders use a ZIP archive. Your files are copied and not changed.</p>
+      </div>
+      <p class="warn-inline small hidden" id="start-problem" role="alert"></p>
+      <label>Project name <input name="name" required maxlength="80" pattern="[A-Za-z0-9][A-Za-z0-9_.\-]*" title="Letters, numbers, _ . -" autocomplete="off"></label>
+      <div class="dialog-actions">
+        <button class="btn ghost" type="button" id="start-cancel">Cancel</button>
+        <button class="btn primary" value="ok" id="start-ok" disabled>Create project</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="dlg-import-project">
     <form method="dialog" class="dialog-form">
       <h3>Import ABMEcoSim project</h3>
-      <label>Model folder <input name="path" required placeholder="/path/to/models/Kaldor_Schumpeter"></label>
+      <label for="import-path">Model folder</label>
+      <div class="with-button"><input name="path" id="import-path" required placeholder="Browse, or paste a path"><button class="btn" type="button" data-browse="import-path" data-title="Choose the model folder">Browse…</button></div>
       <label>Name in Studio (optional) <input name="name" pattern="[A-Za-z0-9][A-Za-z0-9_.\-]*"></label>
       <fieldset class="radio-row">
         <legend>Mode</legend>
@@ -77,8 +98,26 @@
       </fieldset>
       <p class="muted small">Copy leaves the original intact; it brings the model and its data files, but not the run outputs in runs/, results/ and analisys/. Edit in place writes files to the original folder (with backups in .studio_backups/).</p>
       <div class="dialog-actions">
-        <button class="btn ghost" value="cancel" formnovalidate>Cancel</button>
+        <button class="btn ghost" type="button" data-cancel>Cancel</button>
         <button class="btn primary" value="ok">Import</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-folder">
+    <form method="dialog" class="dialog-form">
+      <h3 id="folder-title"></h3>
+      <div class="spec-row" id="folder-places"></div>
+      <div class="spec-row">
+        <button class="btn small" type="button" id="folder-up">↑ Up</button>
+        <span class="path" id="folder-path" aria-live="polite"></span>
+      </div>
+      <div id="folder-list" class="folder-list"></div>
+      <p class="warn-inline small hidden" id="folder-problem" role="alert"></p>
+      <p class="muted small">Click a folder to open it. The open folder is the one that is chosen.</p>
+      <div class="dialog-actions">
+        <button class="btn ghost" type="button" id="folder-cancel">Cancel</button>
+        <button class="btn primary" value="ok" id="folder-ok">Choose this folder</button>
       </div>
     </form>
   </dialog>
@@ -86,13 +125,14 @@
   <dialog id="dlg-export-project">
     <form method="dialog" class="dialog-form">
       <h3>Export project <span id="export-project-name"></span></h3>
-      <label>Destination folder <input name="path" required placeholder="/path/to/folder"></label>
+      <label for="export-path">Destination folder</label>
+      <div class="with-button"><input name="path" id="export-path" required placeholder="Browse, or paste a path"><button class="btn" type="button" data-browse="export-path" data-title="Choose the destination folder">Browse…</button></div>
       <label>Name of the exported folder <input name="name" required pattern="[A-Za-z0-9][A-Za-z0-9_.\-]*"></label>
       <label class="check"><input type="checkbox" name="include_outputs"> Include run outputs (runs/, results/, analisys/)</label>
       <p class="muted small" id="export-target"></p>
       <p class="muted small">Copies the saved files of the project. Caches, .git, virtual environments and .studio_backups/ are left out, and config.json is updated to the new folder. The copy can be imported back with Import.</p>
       <div class="dialog-actions">
-        <button class="btn ghost" value="cancel" formnovalidate>Cancel</button>
+        <button class="btn ghost" type="button" data-cancel>Cancel</button>
         <button class="btn primary" value="ok">Export</button>
       </div>
     </form>

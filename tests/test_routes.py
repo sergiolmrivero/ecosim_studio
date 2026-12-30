@@ -7,13 +7,14 @@ import threading
 import time
 import unittest
 import urllib.error
+import urllib.parse
 import urllib.request
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
 import small
-from ecosim_studio import checks
+from ecosim_studio import checks, documents
 from ecosim_studio.project import SPEC, write_json
 from ecosim_studio.server import Studio, make_handler
 from ecosim_studio.tools import Toolbox
@@ -56,7 +57,42 @@ class Case(unittest.TestCase):
                     if line.startswith('data: ')]
 
 
+class Folders(Case):
+    """Choosing a folder for Import and Export."""
+
+    def browse(self, path, status=200, **more):
+        return self.call('GET', '/api/folders?' + urllib.parse.urlencode({'path': str(path)}),
+                         status=status, **more)
+
+    def test_names_of_folders_only(self):
+        root = (self.projects / 'x').resolve()
+        for name in ('Élan', 'b c', '.hidden', 'model/models'):
+            (root / name).mkdir(parents=True)
+        (root / 'secret.txt').write_text('x')
+        found = self.browse(root)
+        self.assertEqual(found['path'], str(root))
+        self.assertEqual(found['parent'], str(root.parent))
+        self.assertEqual([(f['name'], f['model']) for f in found['folders']],
+                         [('b c', False), ('model', True), ('Élan', False)])
+        self.assertEqual(self.browse(root / 'b c')['folders'], [])
+
+    def test_other_paths(self):
+        root = self.projects.resolve()
+        self.assertEqual(self.browse(root / 'not' / 'there')['path'], str(root))
+        for text in ('', 'relative/path'):
+            self.assertEqual(self.browse(text)['path'], str(Path.home().resolve()))
+        self.assertIsNone(self.browse(Path(root.anchor))['parent'])
+
+    def test_only_for_the_page(self):
+        self.browse(self.projects, status=403, token=False)
+
+
 class Routes(Case):
+    def test_the_file_window_offers_what_can_be_read(self):
+        script = (Path(documents.__file__).parent / 'static/spec.js').read_text(encoding='utf-8')
+        offered = script.split("const ACCEPT = '", 1)[1].split("'", 1)[0].split(',')
+        self.assertEqual(set(offered), documents.TEXT | documents.IMAGES | {'.zip'})
+
     def test_from_upload_to_specification(self):
         self.call('POST', '/api/projects/document', {'name': 'paper'})
         base = '/api/projects/paper'

@@ -491,14 +491,63 @@
     return Promise.resolve();
   }
 
-  $('#btn-from-document').addEventListener('click', async () => {
-    const name = await promptDialog('Start from a model document', 'Project name (letters, numbers, _ . -)', '');
-    if (!name) return;
+  // start: choose the document with the file window of the computer, or drop it ---------------
+  const ACCEPT = '.tex,.bib,.bbl,.sty,.cls,.bst,.png,.jpg,.jpeg,.pdf,.eps,.svg,.zip';
+  const starter = $('#dlg-from-document');
+  const nameField = starter.querySelector('input[name="name"]');
+  let chosen = [], suggested = '';
+
+  function suggestName(files) {
+    const main = files.find((f) => /\.(tex|pdf|zip)$/i.test(f.name)) || files[0];
+    const base = main.name.replace(/\.[^.]*$/, '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^A-Za-z0-9_.-]+/g, '_').replace(/^[^A-Za-z0-9]+/, '').slice(0, 70).replace(/[_.-]+$/, '') || 'model';
+    const taken = new Set([...$('#project-select').options].map((o) => o.value));
+    let name = base;
+    for (let n = 2; taken.has(name); n += 1) name = `${base}_${n}`;
+    return name;
+  }
+  function choose(files) {
+    const types = ACCEPT.split(',');
+    const wrong = files.filter((f) => !types.some((t) => f.name.toLowerCase().endsWith(t)));
+    if (files.length && !wrong.length) {
+      chosen = files;
+      if (!nameField.value.trim() || nameField.value === suggested) nameField.value = suggested = suggestName(files);
+    }
+    $('#start-problem').textContent = wrong.length ? `This type of file cannot be used: ${wrong.map((f) => f.name).join(', ')}` : '';
+    $('#start-problem').classList.toggle('hidden', !wrong.length);
+    $('#start-chosen').textContent = chosen.map((f) => f.name).join(', ') || 'No file chosen';
+    $('#start-ok').disabled = !chosen.length;
+  }
+  $('#start-files').accept = ACCEPT;
+  $('#start-files').addEventListener('change', (e) => {
+    const files = [...e.target.files];
+    e.target.value = ''; // so that the same file can be chosen again
+    if (files.length) choose(files);
+  });
+  starter.addEventListener('dragover', (e) => { e.preventDefault(); $('.pick', starter).classList.add('over'); });
+  starter.addEventListener('dragleave', () => $('.pick', starter).classList.remove('over'));
+  starter.addEventListener('drop', (e) => {
+    e.preventDefault();
+    $('.pick', starter).classList.remove('over');
+    if (e.dataTransfer.files.length) choose([...e.dataTransfer.files]);
+  });
+  $('#btn-from-document').addEventListener('click', () => {
+    chosen = [];
+    suggested = nameField.value = '';
+    choose([]);
+    starter.returnValue = '';
+    starter.showModal();
+  });
+  $('#start-cancel').addEventListener('click', () => starter.close('cancel'));
+  starter.addEventListener('close', async () => {
+    if (starter.returnValue !== 'ok' || !chosen.length) return;
+    const name = nameField.value.trim();
     try {
       await api('POST', '/api/projects/document', { name });
       await window.Studio.loadProjects(name);
       window.Studio.switchTab('document');
+      await upload(chosen);
     } catch (e) { fail(e); }
   });
-  window.SpecTab = { opened, load, T, TABS, render, openEditor, editorOf, inputLine, renderCode, openItem, act, post, named, userName, tex, rich, card, button, findingList, place, start, upload, STATUS };
+  window.SpecTab = { opened, load, T, TABS, render, openEditor, editorOf, inputLine, renderCode, openItem, act, post, named, userName, tex, rich, card, button, findingList, place, start, upload, ACCEPT, STATUS };
 }());

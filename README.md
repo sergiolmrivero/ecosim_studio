@@ -66,8 +66,8 @@ python run_studio.py --open      # workspace in ./workspace, next to run_studio.
 
 ## From a model document to a model
 
-Choose **Start from a model document**, add your `.tex` file, a PDF, or a ZIP archive with included files, and
-follow the nine steps, which are shown on the tabs *Document*, *Specification* and *Verification*:
+Choose **Start from a model document**, find your `.tex` file, a PDF, or a ZIP archive with included files with
+**Browse…** (or drop it on the dialog), and follow the nine steps, which are shown on the tabs *Document*, *Specification* and *Verification*:
 
 | Step | What happens | What you do |
 |---|---|---|
@@ -169,7 +169,7 @@ A copy brings the model and its data files (CSV, parquet, ...), but not the cont
 `results/` and `analisys/`, nor caches, `.git`, virtual environments and `.studio_backups/`; its
 `config.json` is updated to point to the copy.
 
-The **Export** button copies the current project to a folder you choose (an absolute path), for
+The **Export** button copies the current project to a folder you choose with **Browse…**, for
 example to share it or to keep it outside the workspace. The copy leaves out caches, `.git`, virtual
 environments and `.studio_backups/`; the contents of `runs/`, `results/` and `analisys/` are copied
 only if you ask. `config.json` is updated to point to the new folder, so the copy can be imported

@@ -13,6 +13,7 @@ import subprocess
 import sys
 import threading
 import time
+from pathlib import Path
 
 from . import (checks, corrections, documents, guard, pdf, revision, spec as specification, trace, values,
                workflow)
@@ -120,6 +121,41 @@ def stream(path, after=0, alive=lambda: True, wait=1800):
         time.sleep(0.3)
 
 
+def browse(text, projects):
+    """Folders inside a folder (names only), to choose one for an import or an export.
+
+    A path that does not exist, for example half a path that somebody typed, opens
+    the nearest folder above it.
+    """
+    home = Path.home()
+    folder = Path(text.strip()).expanduser() if text.strip() else home
+    if not folder.is_absolute():
+        folder = home
+    folder = folder.resolve()
+    while not folder.is_dir() and folder != folder.parent:
+        folder = folder.parent
+    found = []
+    try:
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                try:
+                    if entry.name.startswith('.') or not entry.is_dir():
+                        continue
+                    path = folder / entry.name
+                    found.append({'name': entry.name, 'path': str(path), 'model':
+                                  (path / 'config.json').is_file() or (path / 'models').is_dir()})
+                except OSError:
+                    continue  # e.g. a folder of another user
+    except OSError:
+        raise ProjectError('BAD_INPUT', f'You may not open the folder {folder}') from None
+    drives = os.listdrives() if os.name == 'nt' else ['/']
+    return {'path': str(folder), 'parent': str(folder.parent) if folder != folder.parent else None,
+            'folders': sorted(found, key=lambda f: f['name'].casefold()),
+            'places': [{'name': 'Home', 'path': str(home)},
+                       {'name': 'Projects of EcoSimStudio', 'path': str(projects)},
+                       *({'name': 'Computer' if d == '/' else d, 'path': d} for d in drives)]}
+
+
 def register(route):
     def root_of(studio, project):
         root = studio.workspace.project_path(project)
@@ -130,6 +166,10 @@ def register(route):
     def idle(root):
         if (workflow.lock_of(root) or {}).get('mode'):
             raise ProjectError('BUSY', 'Wait until the current work has ended, or cancel it')
+
+    @route('GET', '/api/folders')
+    def folders(studio, q, body):
+        return browse(q.get('path', ''), studio.workspace.projects_dir)
 
     @route('POST', '/api/projects/document')
     def create(studio, q, body):
