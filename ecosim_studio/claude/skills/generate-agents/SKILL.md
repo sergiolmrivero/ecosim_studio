@@ -22,6 +22,8 @@ For each method of the job:
 5. If the class needs working values that are not variables of the specification, for example the list of employees, set them empty in the phase that uses them first, or in `start_run`.
 6. Call `validate_code` after each class.
 
+If the method exists already, the job names the items that have changed. Compare the call with the present names, order and lags of the inputs, and adapt only that. Leave everything else, and comments, as they are.
+
 ## What a class can use
 
 | Need | Write |

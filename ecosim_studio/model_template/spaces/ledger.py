@@ -11,6 +11,9 @@ class Payment:
     status: str
 
 
+ROUNDING = 1e-9  # as in utils/rounding.py
+
+
 class LedgerError(ValueError):
     """A payment that cannot be understood."""
 
@@ -53,7 +56,9 @@ class Ledger:
         asked = amount
         if rule['shortage'] != 'overdraft':
             funds = self.funds(payer, transaction)
-            if amount > funds:
+            if funds < amount <= funds + ROUNDING * max(1, amount):
+                asked = amount = funds  # only the last digits are missing: paid in full
+            elif amount > funds:
                 amount = 0 if rule['shortage'] == 'refuse' else max(funds, 0)
         if amount > 0:
             parties = {'payer': payer, 'receiver': receiver}

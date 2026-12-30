@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="studio-token" content="{{token}}">
   <title>EcoSimStudio</title>
+  <link rel="stylesheet" href="/static/vendor/katex/katex.min.css">
   <link rel="stylesheet" href="/static/app.css">
 </head>
 <body>
@@ -25,19 +26,23 @@
   </header>
 
   <nav class="tabs" role="tablist">
-    <button role="tab" data-tab="spec" class="hidden">Specification</button>
+    <button role="tab" data-tab="document" class="hidden from-document">Document</button>
+    <button role="tab" data-tab="spec" class="hidden from-document">Specification</button>
     <button role="tab" data-tab="model" class="active">Model</button>
     <button role="tab" data-tab="scenarios">Scenarios</button>
     <button role="tab" data-tab="code">Code</button>
+    <button role="tab" data-tab="verification" class="hidden from-document">Verification</button>
     <button role="tab" data-tab="run">Execution</button>
     <button role="tab" data-tab="dashboard">Dashboard</button>
   </nav>
 
   <main>
+    <section id="tab-document" class="tab-panel" role="tabpanel"></section>
     <section id="tab-spec" class="tab-panel" role="tabpanel"></section>
     <section id="tab-model" class="tab-panel active" role="tabpanel"></section>
     <section id="tab-scenarios" class="tab-panel" role="tabpanel"></section>
     <section id="tab-code" class="tab-panel" role="tabpanel"></section>
+    <section id="tab-verification" class="tab-panel" role="tabpanel"></section>
     <section id="tab-run" class="tab-panel" role="tabpanel"></section>
     <section id="tab-dashboard" class="tab-panel viz-root" role="tabpanel"></section>
     <div id="empty-state" class="empty hidden">
@@ -144,6 +149,19 @@
     </form>
   </dialog>
 
+  <dialog id="dlg-approve">
+    <form method="dialog" class="dialog-form">
+      <h3>Approve the specification?</h3>
+      <div id="approve-summary"></div>
+      <label>Your name <input id="approve-name" required></label>
+      <p class="muted small">Code is written only from an approved specification. Later changes of equations need a new approval.</p>
+      <div class="dialog-actions">
+        <button class="btn ghost" value="cancel" formnovalidate>Not yet</button>
+        <button class="btn primary" value="ok">Approve</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="dlg-migration">
     <form method="dialog" class="dialog-form">
       <h3 id="migration-title"></h3>
@@ -156,11 +174,15 @@
     </form>
   </dialog>
 
+  <aside id="job-panel" class="job-panel hidden" aria-label="Work of Claude"></aside>
   <div id="toasts" aria-live="polite"></div>
   <div id="tooltip" class="tooltip hidden" role="status"></div>
 
+  <script src="/static/vendor/katex/katex.min.js"></script>
   <script src="/static/charts.js"></script>
   <script src="/static/app.js"></script>
   <script src="/static/spec.js"></script>
+  <script src="/static/document.js"></script>
+  <script src="/static/verification.js"></script>
 </body>
 </html>

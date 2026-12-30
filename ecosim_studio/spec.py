@@ -126,6 +126,13 @@ def require_approved(root):
     return Spec(data)
 
 
+def save_approved(root, present, updated):
+    """Write a change of values, which is the user's own decision; the approval stays valid."""
+    updated['approval'] = {**present['approval'], 'content_hash': content_hash(updated)}
+    write_json(Path(root) / SPEC, updated)
+    write_json(Path(root) / APPROVED_COPY, updated)
+
+
 def to_approve(root, data):
     """Items that are new or different from the last approved version."""
     old = read_json(Path(root) / APPROVED_COPY)

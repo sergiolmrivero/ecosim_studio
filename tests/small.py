@@ -33,6 +33,40 @@ def read_spec(status='confirmed'):
 def inventory(root):
     """What a document reader would write for the small document."""
     data = documents.scan(root)
+    if 'pdf' in data:
+        return with_pages(data, None if data['main'].endswith('.pdf') else from_latex(root, data))
+    return from_latex(root, data)
+
+
+def printed_numbers():
+    """{printed number: item of the inventory} of the small document."""
+    import tempfile
+    with tempfile.TemporaryDirectory() as folder:
+        root = new(Path(folder) / 'x')
+        items = from_latex(root, documents.scan(root))['items']
+    return {str(n): item for n, item in enumerate(items, 1)}
+
+
+def with_pages(data, latex):
+    """The inventory of the PDF alone, or places in the PDF added to that of the LaTeX file."""
+    pdf, items = data['pdf'], printed_numbers()
+    entry = {'path': pdf['path'], 'format': 'pdf', 'main': latex is None, 'status': 'complete',
+             'sha256': pdf['sha256'], 'pages': len(pdf['pages']),
+             'scanned_pages': [p['page'] for p in pdf['pages'] if p['scanned']],
+             'pages_read': [p['page'] for p in pdf['pages']]}
+    places = {n: {'document': pdf['path'], 'format': 'pdf', 'page': p['page'], 'equation_number': n}
+              for p in pdf['pages'] for n in p['equation_numbers']}
+    if latex is None:
+        found = [{**items[n], 'locations': [place], 'confidence': 'medium'} for n, place in places.items()]
+        return {'schema_version': '1.0', 'documents': [entry], 'items': found, 'differences': []}
+    known = {i['id']: i for i in latex['items']}
+    for n, place in places.items():
+        known[items[n]['id']]['locations'].append(place)
+    latex['documents'].append(entry)
+    return latex
+
+
+def from_latex(root, data):
     named = {}
     for e in read_spec()['equations']:
         for place in e['provenance'].get('locations', []):
@@ -55,11 +89,14 @@ def inventory(root):
         'items': items, 'differences': []}
 
 
-def new(target):
-    """A project with the document only."""
+def new(target, tex=True, pdf=None):
+    """A project with the document only: LaTeX, or a file of small_model/pdf, or both."""
     target = Path(target)
     (target / 'docs/source').mkdir(parents=True)
-    shutil.copy2(SMALL / TEX, target / TEX)
+    if tex:
+        shutil.copy2(SMALL / TEX, target / TEX)
+    if pdf:
+        shutil.copy2(SMALL / 'pdf' / pdf, target / 'docs/source/model.pdf')
     return target
 
 
@@ -109,3 +146,10 @@ def allow_run(root):
     record_approval(root, 'first_run', validation.imported_modules(root, None), 'Test')
 
 
+
+
+def project_inventory(pdf):
+    """The inventory of a file of small_model/pdf."""
+    import tempfile
+    with tempfile.TemporaryDirectory() as folder:
+        return inventory(new(Path(folder) / 'x', tex=False, pdf=pdf))

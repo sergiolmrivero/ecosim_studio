@@ -16,6 +16,7 @@ Economists' documents contain errors, and published papers do too. The aim is to
 
 1. Call `validate_spec`. It performs the automatic checks and returns findings.
 2. Do all checks of [checks.md](reference/checks.md) in their order. For those marked "reading", go through the specification part by part. Do not stop after the first findings.
+   If the job lists changed items, do each check only for these and for the items connected with them: same variable, same payment, same market, neighboring phases.
 3. For each finding, collect evidence: both places in the document, the reference, and a **numerical example** with plausible values.
 4. Join findings with one cause into one issue.
 5. Decide whether the issue is `blocking`: would the code depend on the answer?

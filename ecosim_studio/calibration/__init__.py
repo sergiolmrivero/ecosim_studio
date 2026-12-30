@@ -5,15 +5,21 @@ returns findings before any calculation, and ``solve``, which returns the
 values. This version has direct assignment; other routines are registered in
 ``ROUTINES``.
 """
+import copy
 import datetime as dt
 from pathlib import Path
 
 from .. import generate
 from ..project import (ProjectError, approved, backup, blocking, digest, finding, read_json,
                        record_approval, schema_findings, write_json)
-from ..spec import content_hash, in_bounds, initial_value, require_approved
+from ..spec import (content_hash, in_bounds, initial_value, load, require_approved,
+                    save_approved)
 
 REQUESTS, REPORTS = 'calibration/requests', 'calibration/reports'
+
+
+def _text(value):
+    return str(value['value']) if value['type'] == 'constant' else value['dist']['distribution']
 
 
 class DirectAssignment:
@@ -38,6 +44,11 @@ class DirectAssignment:
                 findings.append(finding('CA-08', 'blocking', f'{variable["description"]} has a value '
                                         'in the specification. Change it there, or mark it as '
                                         'calibrated', [a['variable']]))
+            override = variable['initial'].get('override')
+            if override and override['value'] != a['value']:
+                findings.append(finding('CA-10', 'warning', f'{variable["description"]}: you have set '
+                                        f'this value yourself ({_text(override["value"])}). This request '
+                                        f'replaces it by {_text(a["value"])}', [a['variable']]))
             value = a['value'].get('value')
             if a['value']['type'] not in ('constant', 'distribution'):
                 findings.append(finding('CA-06', 'blocking', f'{variable["description"]} needs a '
@@ -202,3 +213,12 @@ def _write(root, spec, request, values):
     data, _ = generate.scenarios_json(spec, old)  # same order as a new file
     backup(root, generate.CONFIG_FILES[1], 'calibration')
     write_json(target, data)
+    generate.keep_base(root)
+    names = {v['variable'] for v in values}
+    if any('override' in spec.variables[n]['initial'] for n in names):  # replaced, as approved
+        present = load(root)
+        updated = copy.deepcopy(present)
+        for v in updated['variables']:
+            if v['id'] in names:
+                v['initial'].pop('override', None)
+        save_approved(root, present, updated)

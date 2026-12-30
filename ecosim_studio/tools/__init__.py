@@ -68,6 +68,15 @@ class Toolbox:
             raise ProjectError('BAD_INPUT', 'The specification does not match its format', findings)
         return Spec(data)
 
+    def page_image(self, page, dpi=300, region=None):
+        """An image of a PDF page, or of a part of it, at a higher resolution, to read small print."""
+        from .. import documents, pdf
+        known = read_json(self.root / documents.SCAN) or {}
+        if 'pdf' not in known:
+            raise ProjectError('BAD_INPUT', 'This project has no PDF document')
+        path, width, height = pdf.image(self.root, self.root / known['pdf']['path'], page, dpi, region)
+        return answer([], path=path, width=width, height=height)
+
     # checks ---------------------------------------------------------------
 
     def validate_spec(self, items=None):
@@ -316,6 +325,11 @@ TEXT, COUNT = {'type': 'string'}, {'type': 'integer', 'minimum': 1}
 TEXTS = {'type': 'array', 'items': TEXT}
 EXECUTION = {'type': 'string', 'pattern': r'^\d{8}_\d{6}_\d{6}$'}
 TOOLS = {
+    'page_image': _schema(['page'], page=COUNT, dpi={'type': 'integer', 'minimum': 72, 'maximum': 600},
+                          region={'type': 'array', 'items': {'type': 'number', 'minimum': 0, 'maximum': 1},
+                                  'minItems': 4, 'maxItems': 4, 'description': '[left, top, right, '
+                                  'bottom] as parts of the page, from its upper left corner; '
+                                  '[0, 0.4, 1, 0.6] is a strip in the middle'}),
     'validate_spec': _schema(items=TEXTS),
     'validate_config': _schema(),
     'validate_code': _schema(paths=TEXTS),

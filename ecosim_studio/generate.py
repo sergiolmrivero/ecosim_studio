@@ -7,8 +7,11 @@
   function stops with NotImplementedError and counts as unfinished.
 """
 import ast
+import io
 import pprint
 import re
+import textwrap
+import tokenize
 from pathlib import Path
 
 from . import __version__
@@ -18,6 +21,7 @@ from .spec import Spec, require_approved
 TEMPLATE = HERE / 'model_template'
 MODEL_DATA = 'utils/model_data.py'
 MANIFEST = f'{STATE}/manifest.json'
+BASE = f'{STATE}/base'           # what the program or an agent last wrote
 CONFIG_FILES = ('models/model.json', 'scenarios/scenarios.json')
 CHANGE = 'change__'
 # observed variables that the templates calculate
@@ -59,6 +63,13 @@ def model_json(spec):
                                     'sampling': True, 'tie_break': 'fifo',
                                     'execution': 'serial'}},
             'spaces': spaces, 'agents': agents}
+
+
+def keep_base(root):
+    """Remember the configuration as written, to notice changes made outside the program."""
+    for relative in CONFIG_FILES:
+        if (Path(root) / relative).is_file():
+            write_json(Path(root) / BASE / relative, read_json(Path(root) / relative))
 
 
 def variable_json(variable, initial):
@@ -140,6 +151,7 @@ def write_configuration(root):
             backup(root, relative, 'config')
             write_json(root / relative, data)
             written.append(relative)
+    keep_base(root)
     for folder in ('runs', 'results', 'analisys', 'papers', 'calibration/requests',
                    'calibration/reports'):
         (root / folder).mkdir(parents=True, exist_ok=True)
@@ -257,6 +269,15 @@ def agent_phases(spec, agent_id):
     return found
 
 
+def _paid_when(spec, market):
+    """Says when trades are paid, so that nobody pays them twice."""
+    at_once = spec.settled_at_once(market)
+    later = [t for t in market['settlement'] if t not in at_once]
+    text = [f'Paid at each trade: {", ".join(at_once)}.'] if at_once else []
+    text += [f'Not paid here, because a later event pays: {", ".join(later)}.'] if later else []
+    return '\n\n    ' + '\n    '.join(text) + '\n    '
+
+
 def skeletons(spec):
     """{path: source} of equations, agents, markets, start file and README."""
     files = {}
@@ -317,7 +338,8 @@ def skeletons(spec):
         files[f'spaces/{m["id"]}.py'] = (
             f'"""{m["space_name"]}: market for {m["good"]}."""\nfrom spaces.market import Market\n\n\n'
             f'class {m["class_name"]}(Market):\n    """Rules are in utils/model_data.py; add only '
-            f'what this market does differently."""\n\n    market_id = {m["id"]!r}\n')
+            f'what this market does differently.{_paid_when(spec, m)}"""\n\n'
+            f'    market_id = {m["id"]!r}\n')
     spaces = {m['class_name']: m['id'] for m in spec.data['markets']}
     spaces['NationalAccounts'] = 'national_accounts'
     files['spaces/__init__.py'] = (
@@ -427,6 +449,34 @@ def units(source):
     return found
 
 
+def segment(source, node):
+    """Text of a function with its decorators."""
+    start = min([node.lineno, *(d.lineno for d in node.decorator_list)]) - 1
+    return '\n'.join(source.split('\n')[start:node.end_lineno])
+
+
+def remarks(text):
+    """The comments of a function. Python's syntax tree does not contain them."""
+    lines = io.StringIO(textwrap.dedent(text) + '\n').readline
+    return [t.string for t in tokenize.generate_tokens(lines) if t.type == tokenize.COMMENT]
+
+
+def splice(source, name, text):
+    """The source with one function replaced; an empty ``text`` removes it."""
+    node = units(source)[name]
+    start = min([node.lineno, *(d.lineno for d in node.decorator_list)]) - 1
+    lines = source.split('\n')
+    if text:
+        return '\n'.join([*lines[:start], *text.rstrip('\n').split('\n'), *lines[node.end_lineno:]])
+    cls = next((c for c in ast.parse(source).body if isinstance(c, ast.ClassDef)
+                and c.name == name.split('.')[0]), None)
+    alone = cls is not None and len(cls.body) == 1
+    before, after = lines[:start], lines[node.end_lineno:]
+    while not alone and before and not before[-1].strip():
+        before.pop()
+    return '\n'.join([*before, *(['    pass'] if alone else []), *after]).rstrip('\n') + '\n'
+
+
 def is_stub(node):
     """True while the body is the placeholder of the skeleton."""
     last = node.body[-1]
@@ -460,8 +510,10 @@ def write_skeleton(root):
     Returns {'written': paths, 'findings': [...]}; a function of an existing file
     whose equation got other inputs is reported, not changed.
     """
+    from .guard import keep_edits
     root = Path(root)
     spec = require_approved(root)
+    keep_edits(root)
     manifest = {f['path']: f for f in (read_json(root / MANIFEST) or {}).get('files', [])}
     written, findings = [], []
 
@@ -496,7 +548,44 @@ def write_skeleton(root):
                 backup(root, path, 'code')
                 put(path, merged, 'code-generator')
     save_manifest(root, spec, manifest)
+    written += _reset_changed(root, spec) + refresh_texts(root, spec)
     return {'written': written, 'findings': findings}
+
+
+def refresh_texts(root, spec):
+    """README and start file name populations and the seed; a changed one of the user is kept."""
+    root, manifest = Path(root), read_json(Path(root) / MANIFEST) or {'files': []}
+    written = []
+    for path, text in (('README.md', readme(spec)),
+                       (f'{spec.data["metadata"]["model_id"]}.py', start_file(spec))):
+        entry = next((f for f in manifest['files'] if f['path'] == path), None)
+        old = (root / path).read_text(encoding='utf-8') if (root / path).is_file() else None
+        if entry and old is not None and old != text and entry['written'] == digest(old):
+            write_text(root / path, text)
+            entry['written'] = digest(text)
+            written.append(path)
+    if written:
+        write_json(root / MANIFEST, manifest)
+    return written
+
+
+def _reset_changed(root, spec):
+    """Functions of changed equations become stubs again; those of removed items go away.
+
+    Functions that the user has edited are left alone (see revision.py), and so are functions
+    that only call a changed equation: an agent adapts them.
+    """
+    changed, new = [], skeletons(spec)
+    for path, unit, removed in changed_units(root, spec):
+        if unit['edited'] or not (removed or path.startswith('agents/equations/')):
+            continue
+        source = (root / path).read_text(encoding='utf-8')
+        text = '' if removed else segment(new[path], units(new[path])[unit['name']])
+        backup(root, path, 'code')
+        write_text(root / path, splice(source, unit['name'], text))
+        save_manifest(root, spec, only=path)
+        changed.append(path)
+    return sorted(set(changed))
 
 
 def _add_missing(old, new):
@@ -518,6 +607,135 @@ def equation_of(node):
     return match and match.group(1)
 
 
+def used_items(spec, path, name, node):
+    """{item of the specification: fingerprint} of what a function depends on.
+
+    A function that implements an item depends on all that defines it. A function that only
+    uses the item depends on its interface: inputs with their lags, output, payer and receiver.
+    """
+    folder, _, module = path.removesuffix('.py').rpartition('/')
+    if folder == 'agents/equations':
+        e = spec.equations.get(equation_of(node))
+        return {e['id']: digest([e['inputs'], e['output'], e['cases'], e['latex']])} if e else {}
+    found = {}
+    if folder == 'spaces' and module in spec.markets:
+        found[module] = digest({k: v for k, v in spec.markets[module].items() if k != 'provenance'})
+    if folder != 'agents' or module not in spec.agents:
+        return found
+    for phase, _ in agent_phases(spec, module):
+        if phase['id'] == name.split('.')[-1]:
+            found[phase['id']] = digest([phase['kind'], [
+                [a['uses'], a.get('ref'), a.get('note')] for a in phase['actions']
+                if a.get('actor', module) == module]])
+    owners = [o for o in (module, spec.agents[module].get('base')) if o]
+    for part in ast.walk(node):
+        if isinstance(part, ast.Attribute) and getattr(part.value, 'id', '') == 'equations':
+            for e in (spec.equations.get(f'{o}.{part.attr}') for o in owners):
+                if e:
+                    found[e['id']] = digest([e['inputs'], e['output']])
+        elif isinstance(part, ast.Constant) and isinstance(part.value, str):
+            if part.value in spec.transactions:
+                t = spec.transactions[part.value]
+                found[t['id']] = digest([t['payer'], t['receiver'], t['amount']])
+            elif part.value in spec.markets:
+                m = spec.markets[part.value]
+                found[m['id']] = digest([m['demand_side'], m['supply_side'], m['price_rule'],
+                                         spec.settled_at_once(m)])
+    return found
+
+
+def _same_equation(spec, name, known):
+    """Manifests of version 0.3 hold a digest of the whole equation with its confirmation."""
+    e = spec.equations.get(name)
+    return e is not None and known in {digest({**e, 'provenance': {**e['provenance'], 'status': s}})
+                                       for s in ('read', 'inferred', 'confirmed', 'decided')}
+
+
+def changed_items(spec, path, name, node, recorded):
+    """Items that were removed or got another meaning since the function was written."""
+    now = used_items(spec, path, name, node)
+    return sorted(i for i, h in recorded.items()
+                  if now.get(i) != h and not _same_equation(spec, i, h))
+
+
+def changed_units(root, spec):
+    """[(path, unit, is its own item gone)] of functions whose items have changed.
+
+    ``unit`` has 'name', 'items' and 'edited' (by the user).
+    """
+    from .guard import edited_functions
+    found = []
+    for file in (read_json(Path(root) / MANIFEST) or {'files': []})['files']:
+        path = file['path']
+        if not path.startswith(('agents/', 'spaces/')) or not (Path(root) / path).is_file():
+            continue
+        source = (Path(root) / path).read_text(encoding='utf-8')
+        try:
+            nodes = units(source)
+        except SyntaxError:
+            continue
+        edited = None
+        for u in file['units']:
+            node = nodes.get(u['name'])
+            if node is None or is_stub(node):
+                continue
+            items = changed_items(spec, path, u['name'], node, u['depends_on'])
+            if not items:
+                continue
+            if edited is None:
+                edited = edited_functions(root, path, source)
+            own = equation_of(node) if path.startswith('agents/equations/') else u['name'].split('.')[-1]
+            removed = own in items and own not in used_items(spec, path, u['name'], node)
+            found.append((path, {'name': u['name'], 'items': items, 'edited': u['name'] in edited},
+                          removed))
+    return found
+
+
+def to_adapt(root, spec):
+    """['agents/firm.py: Firm.firm_plans', ...]: written functions that use a changed item."""
+    return sorted(f'{path}: {u["name"]}' for path, u, _ in changed_units(root, spec)
+                  if not u['edited'])
+
+
+def written_units(root):
+    """{path: [functions that have a body]} of the code of the model."""
+    found = {}
+    for path in code_files(root):
+        if path.startswith(('agents/', 'spaces/')):
+            try:
+                nodes = units((Path(root) / path).read_text(encoding='utf-8'))
+            except SyntaxError:
+                continue
+            found[path] = [n for n, node in nodes.items() if not is_stub(node)]
+    return found
+
+
+def record_use(root, spec, names, edited=None):
+    """These functions ('path: unit') were looked at and fit the present specification."""
+    path = Path(root) / MANIFEST
+    manifest = read_json(path) or {'files': []}
+    for file in manifest['files']:
+        for u in file['units']:
+            if f'{file["path"]}: {u["name"]}' not in names:
+                continue
+            node = units((Path(root) / file['path']).read_text(encoding='utf-8')).get(u['name'])
+            if node is None:
+                continue
+            u['depends_on'] = used_items(spec, file['path'], u['name'], node)
+            u['spec_items'] = sorted(u['depends_on'])
+            if edited is not None:
+                u['written'] = digest(ast.dump(node))
+                u.pop('edited_by_user', None)
+                if edited:
+                    u['edited_by_user'] = True
+    write_json(path, manifest)
+
+
+def base_texts(root, path):
+    """{function: text} as last written by the program or an agent."""
+    return read_json(Path(root) / BASE / f'{path}.json') or {}
+
+
 def save_manifest(root, spec, files=None, only=None):
     """Record what was written, with the specification items each function uses.
 
@@ -525,8 +743,10 @@ def save_manifest(root, spec, files=None, only=None):
     not change keeps the version of the equation it was written for.
     """
     root = Path(root)
+    last = read_json(root / MANIFEST) or {}
+    spec_hash = digest({k: v for k, v in spec.data.items() if k not in ('approval', '$schema')})
     if files is None:
-        files = {f['path']: f for f in (read_json(root / MANIFEST) or {}).get('files', [])}
+        files = {f['path']: f for f in last.get('files', [])}
     if only:
         files.setdefault(only, {'path': only, 'written_by': 'verifier' if only.startswith('tests/')
                                 else 'code-generator', 'units': []})
@@ -539,8 +759,8 @@ def save_manifest(root, spec, files=None, only=None):
         if not only and files[path].get('written') != digest(text):
             continue  # changed by the user since it was written
         files[path]['written'] = digest(text)
-        if path.endswith('.py') and path.startswith('agents/'):
-            entries = []
+        if path.endswith('.py'):
+            entries, texts = [], base_texts(root, path)
             before = {u['name']: u for u in files[path].get('units', [])}
             try:
                 nodes = units(text)
@@ -550,24 +770,29 @@ def save_manifest(root, spec, files=None, only=None):
                 if is_stub(node):
                     continue
                 known = before.get(name)
+                used = used_items(spec, path, name, node)
                 if known and (known['written'] == digest(ast.dump(node)) or not only):
+                    same = not changed_items(spec, path, name, node, known['depends_on'])
+                    if same and (known['depends_on'] or last.get('spec_hash') == spec_hash):
+                        known = {**known, 'depends_on': used, 'spec_items': sorted(used)}
                     entries.append(known)
+                    if not known.get('edited_by_user'):
+                        if only:  # an agent may have changed no more than a comment
+                            texts[name] = segment(text, node)
+                        texts.setdefault(name, segment(text, node))
                     continue
-                used = [e for e in [equation_of(node)] if e in spec.equations]
-                entries.append({'name': name, 'spec_items': used, 'written': digest(ast.dump(node)),
-                                'depends_on': {e: digest(spec.equations[e]) for e in used}})
+                entries.append({'name': name, 'spec_items': sorted(used),
+                                'written': digest(ast.dump(node)), 'depends_on': used})
+                texts[name] = segment(text, node)
             files[path]['units'] = entries
-    write_json(root / MANIFEST, {'schema_version': '1.0', 'spec_hash': digest(
-        {k: v for k, v in spec.data.items() if k not in ('approval', '$schema')}),
-        'files': [files[p] for p in sorted(files)]})
-
-
-def outdated_equations(root, spec):
-    """Equations changed since their functions were written."""
-    manifest = read_json(Path(root) / MANIFEST) or {'files': []}
-    return sorted({e for f in manifest['files'] for u in f['units']
-                   for e, h in u['depends_on'].items()
-                   if e not in spec.equations or digest(spec.equations[e]) != h})
+            if path.startswith(('agents/', 'spaces/', 'tests/')) and entries:
+                target = f'{BASE}/{path}.json'
+                files[path]['base_copy'] = target
+                texts = {n: t for n, t in texts.items() if n in nodes}
+                if texts != base_texts(root, path):
+                    write_json(root / target, texts)
+    write_json(root / MANIFEST, {'schema_version': '1.0', 'spec_hash': spec_hash,
+                                 'files': [files[p] for p in sorted(files)]})
 
 
 __all__ = ['Spec', 'write_configuration', 'write_skeleton', 'unfinished', 'save_manifest']

@@ -13,7 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import __version__, codegen, migrate, workflow, workflow_routes
+from . import __version__, codegen, migrate, values, workflow, workflow_routes
 from .project import ProjectError, is_spec_project
 from .projects import DISTRIBUTIONS, StudioError, Workspace, convert_var_dists, test_distribution
 from .results import Executions
@@ -149,8 +149,8 @@ def read_model(studio, q, body, project):
 
 @route('PUT', '/api/projects/<project>/model')
 def save_model(studio, q, body, project):
-    p = _editable(studio, project)
-    path = p.save_model(body.get('file'), body.get('data'))
+    p = studio.workspace.project(project)
+    path = _save_values(p, 'models', body) or p.save_model(body.get('file'), body.get('data'))
     return {'saved': path, **p.read_model(body.get('file'))}
 
 
@@ -161,8 +161,8 @@ def read_scenarios(studio, q, body, project):
 
 @route('PUT', '/api/projects/<project>/scenarios')
 def save_scenarios(studio, q, body, project):
-    p = _editable(studio, project)
-    path = p.save_scenarios(body.get('file'), body.get('data'))
+    p = studio.workspace.project(project)
+    path = _save_values(p, 'scenarios', body) or p.save_scenarios(body.get('file'), body.get('data'))
     return {'saved': path, **p.read_scenarios(body.get('file'))}
 
 
@@ -184,6 +184,17 @@ def distribution_convert(studio, q, body):
 # ----------------------------------------------------------------------
 # code
 # ----------------------------------------------------------------------
+
+def _save_values(project, kind, body):
+    """In a project with a specification, the values go there; returns the path, or None."""
+    if not is_spec_project(project.path):
+        return None
+    if workflow.lock_of(project.path):
+        raise StudioError('Wait until the current work has ended, or cancel it')
+    relative = project.resolve(kind, body.get('file'))
+    values.save(project.path, relative, body.get('data'), str(body.get('name') or ''))
+    return str(project.path / relative)
+
 
 def _editable(studio, project):
     p = studio.workspace.project(project)

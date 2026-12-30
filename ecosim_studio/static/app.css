@@ -366,3 +366,66 @@ pre.code .syn-decorator { color: var(--syn-decorator); }
 .spec-part table { width: 100%; }
 .spec-part td { vertical-align: top; overflow-wrap: anywhere; }
 .spec-part td.nowrap { white-space: nowrap; }
+.spec-attention { border-left: 3px solid var(--warning); }
+.spec-evidence { border-left: 3px solid var(--grid); padding-left: 12px; margin: 8px 0; }
+.nowrap { white-space: nowrap; }
+.formula { overflow-x: auto; overflow-y: hidden; max-width: 100%; }
+.formula .katex-display { margin: 8px 0; text-align: left; }
+.formula .katex-display > .katex { text-align: left; }
+span.formula { display: inline; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.visually-hidden:focus-visible + *, label:has(+ .visually-hidden:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+/* Work of Claude, at the bottom of every tab */
+.job-panel { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; background: var(--surface-1);
+  border-top: 2px solid var(--accent); padding: 8px 20px; box-shadow: 0 -4px 16px rgba(0,0,0,.12); }
+.job-line { display: flex; gap: 14px; align-items: center; }
+.job-line strong { flex: none; }
+.job-line .job-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+body.has-job main { padding-bottom: 120px; }
+body.has-job #toasts { bottom: 70px; }
+
+/* Document tab */
+.two-columns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+.drop.over { border-color: var(--accent); background: var(--series-1-wash); }
+.page-sheet { max-height: 72vh; overflow: auto; background: var(--surface-2); border-radius: 8px; }
+.page-image { position: relative; }
+.page-image img { display: block; width: 100%; }
+.page-mark { position: absolute; left: 1%; right: 1%; height: 5%; border: 2px solid var(--critical); border-radius: 6px; }
+.source-lines .marked { background: var(--series-1-wash); }
+.source-lines .line-number { display: inline-block; width: 5ch; color: var(--text-secondary); user-select: none; }
+.item-list { list-style: none; margin: 0; padding: 0; }
+.item-list > li { border-bottom: 1px solid var(--grid); }
+.item-head { display: flex; gap: 10px; align-items: baseline; width: 100%; border: 0; background: none; padding: 7px 4px; text-align: left; cursor: pointer; }
+.item-head:hover { background: var(--surface-2); }
+.item-name { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.item-name::first-letter { text-transform: uppercase; }
+.item-body { padding: 4px 8px 12px 24px; }
+.item-text { white-space: pre-wrap; }
+.check-accepted, .check-corrected { color: var(--good-text); }
+.check-pending.doubt-low { color: var(--critical-text); }
+.equation-editor { padding: 8px 4px 12px; }
+.equation-editor h4 { margin: 12px 0 4px; }
+.equation-editor .editor-drawn { background: var(--surface-2); border-radius: 8px; padding: 4px 12px; margin-bottom: 8px; min-height: 48px; }
+.equation-editor .case-row label { display: flex; align-items: center; gap: 6px; flex: 1 1 200px; }
+.equation-editor .case-row input { flex: 1 1 auto; }
+.equation-editor .example-result { min-width: 140px; }
+.equation-editor td input { min-width: 70px; }
+.symbols { columns: 2; column-gap: 32px; padding-left: 18px; }
+#dlg-approve .dialog-form { width: min(680px, 94vw); }
+#approve-summary { max-height: 50vh; overflow: auto; }
+
+/* Verification and code */
+.result-row { padding: 6px 0; border-bottom: 1px solid var(--grid); }
+.result-row summary { cursor: pointer; }
+.result-passed { color: var(--good-text); }
+.result-failed, td.gap { color: var(--critical-text); font-weight: 600; }
+.sfc-tables { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 14px; }
+.sfc-table h4 { margin: 8px 0 4px; }
+.sfc-table tbody th { font-weight: 400; color: var(--text-primary); }
+.versions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 10px 0; }
+.version h4 { margin: 0 0 4px; }
+.conflict { border-left: 3px solid var(--warning); }
+.link-button { border: 0; background: none; padding: 0; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+@media (max-width: 900px) { .two-columns, .versions { grid-template-columns: 1fr; } }
+.code-layout > * { min-width: 0; }

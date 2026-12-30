@@ -23,7 +23,7 @@ A local web application for [ABMEcoSim](https://pypi.org/project/ABMEcoSim/) mod
    - distribution across agents in one period (histogram, Gini, largest share);
    - aggregated or raw CSV.
 
-4. **From a model document**: supply the LaTeX file of a macroeconomic model, and let Claude agents
+4. **From a model document**: supply the LaTeX file or the PDF of a macroeconomic model, and let Claude agents
    turn it into a specification that you approve, and then into a verified Python model. See
    [below](#from-a-model-document-to-a-model).
 
@@ -66,12 +66,12 @@ python run_studio.py --open      # workspace in ./workspace, next to run_studio.
 
 ## From a model document to a model
 
-Choose **Start from a model document**, add your `.tex` file (or a ZIP archive with included files), and
-follow the nine steps on the tab *Specification*:
+Choose **Start from a model document**, add your `.tex` file, a PDF, or a ZIP archive with included files, and
+follow the nine steps, which are shown on the tabs *Document*, *Specification* and *Verification*:
 
 | Step | What happens | What you do |
 |---|---|---|
-| Read the document | A Claude agent lists every equation, table and definition with its line | Agree that the document is sent to Claude, and set a budget |
+| Read the document | A Claude agent lists every equation, table and definition with its line or page | Agree that the document is sent to Claude, and set a budget |
 | Write the specification | Economic agents, variables, equations, markets, payments, order of events | |
 | Check the economics | Contradictions, missing definitions, signs and timing become questions | Answer them |
 | Approve | | Compare the items with your document, confirm and approve them |
@@ -91,9 +91,22 @@ approval of that equation. The accounts of the model must close in every period 
   use this function for a document that you may not share. Everything else works without Claude.
 - **With Claude Code instead of a key.** `ecosimstudio claude-setup <project>` prepares a project for work
   in [Claude Code](https://code.claude.com/docs) with your own login. The same program checks the work.
-- **Limits of this version.** LaTeX only (PDF, Word and ODT follow); random matching in markets;
-  calibration by direct assignment of values. In such a project the forms of the tabs Model and Scenarios
-  are read-only: change the specification.
+- **Correcting.** The tab *Document* shows each item next to the page or the lines it comes from. Correct an
+  equation there or on the tab *Specification*: LaTeX text, calculation and examples calculated by hand are
+  checked while you type.
+- **Changing your mind.** After a change, only the functions that depend on it are written again. A function
+  that you have edited yourself is never replaced without your decision: the tab *Code* shows the version
+  written before, yours and the new one. The tab also shows each equation next to its function and tests.
+- **Values.** Numbers of agents, values, distributions, runs and periods can be changed on the tabs Model and
+  Scenarios; they are saved in the specification too. The structure is changed in the specification.
+- **Interruptions.** After a cancelled job, a lost connection or a used-up budget, *Continue* goes on with
+  what is missing. The panel at the bottom shows progress and estimated cost on every tab.
+- **PDF.** The Claude agent reads equations from images of the pages, also of scanned ones. The program
+  checks that no page and no numbered equation was passed over, but not whether each sign was read
+  correctly: compare the items with the page beside them. LaTeX is safer. If you add
+  both, LaTeX is used, and you are asked about each difference.
+- **Limits of this version.** LaTeX and PDF (Word and ODT follow); random matching in markets;
+  calibration by direct assignment of values.
 - **Generated code runs on your computer** in a separate process with limits of time and memory. This
   protects against mistakes, not against an attacker. For a document from an unknown source use a virtual
   machine.
@@ -105,6 +118,8 @@ ecosimstudio status path/to/project                     # state, questions, perm
 ecosimstudio allow path/to/project consent --name "Your name"   # agree to send the document
 ecosimstudio stage path/to/project intake --claude      # one step
 ecosimstudio decide path/to/project <question> <option> --name "Your name"
+ecosimstudio conflicts path/to/project                  # functions that you and the specification changed
+ecosimstudio resolve path/to/project "agents/firm.py: Firm.plans" keep --name "Your name"   # or: new
 ecosimstudio check code path/to/project                 # also: document, spec, config, tests, accounting
 ecosimstudio run path/to/project --runs 20 --periods 100
 ```
@@ -186,9 +201,12 @@ ecosim_studio/
 │   ├── codegen.py         generation of the agents/ and spaces/ skeletons
 │   ├── codegen_templates.json  text of the skeletons (code lines, comments, messages)
 │   ├── migrate.py         conversion of projects written for EcoSimpy
+│   ├── documents.py, pdf.py  model documents: files, equations, page images
+│   ├── workflow.py        the nine stages from a document to a model
+│   ├── revision.py, corrections.py, values.py  changes: edited functions, equations, values
 │   ├── runner.py          runs one simulation in a subprocess
 │   ├── results.py         executions (start, status, cancel) and dashboard data
-│   └── static/            index.html, app.css, app.js, charts.js (SVG, no dependencies)
+│   └── static/            pages in plain JavaScript; vendor/katex draws the equations (MIT license)
 ├── tests/                 python -m unittest discover -s tests -v
 └── workspace/             created on first run
     ├── projects/<name>/   projects copied or created here

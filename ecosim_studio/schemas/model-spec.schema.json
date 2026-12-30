@@ -134,7 +134,8 @@
       "oneOf": [
         {"type": "object", "required": ["type", "value"], "additionalProperties": false, "properties": {"type": {"const": "constant"}, "value": {"$ref": "common.schema.json#/$defs/scalar"}}},
         {"type": "object", "required": ["type", "dist"], "additionalProperties": false, "properties": {"type": {"const": "distribution"}, "dist": {"$ref": "common.schema.json#/$defs/distribution"}}},
-        {"type": "object", "required": ["type"], "additionalProperties": false, "properties": {"type": {"const": "calibrated"}, "dispersion": {"type": "number", "minimum": 0, "description": "Coefficient of variation across economic agents; absent or 0 gives equal values"}, "dispersion_family": {"enum": ["lognormal", "normal"]}}},
+        {"type": "object", "required": ["type"], "additionalProperties": false, "properties": {"type": {"const": "calibrated"}, "dispersion": {"type": "number", "minimum": 0, "description": "Coefficient of variation across economic agents; absent or 0 gives equal values"}, "dispersion_family": {"enum": ["lognormal", "normal"]},
+          "override": {"type": "object", "description": "The user replaced the calibrated value; the value in force is in scenarios.json", "required": ["scenario", "value", "previous", "at"], "additionalProperties": false, "properties": {"scenario": {"$ref": "common.schema.json#/$defs/name"}, "value": {"$ref": "#/$defs/value_source"}, "previous": {"$ref": "#/$defs/value_source"}, "by": {"type": "string"}, "at": {"$ref": "common.schema.json#/$defs/timestamp"}}}}},
         {"type": "object", "required": ["type", "placeholder"], "additionalProperties": false, "properties": {"type": {"const": "computed"}, "placeholder": {"$ref": "common.schema.json#/$defs/scalar", "description": "Value until the model computes the variable in the first period"}}}
       ]
     },
@@ -235,7 +236,7 @@
         "rationing": {"type": "object", "required": ["demand_order", "residual_demand"], "additionalProperties": false,
           "properties": {"demand_order": {"enum": ["random", "listed"]}, "residual_demand": {"enum": ["try_observed_partners", "unsatisfied"]}, "budget_limited": {"type": "boolean"}}},
         "price_rule": {"enum": ["posted_by_supplier", "posted_by_demander", "average_of_both"]},
-        "settlement": {"type": "array", "minItems": 1, "items": {"$ref": "common.schema.json#/$defs/name"}, "description": "Transactions made by each trade"},
+        "settlement": {"type": "array", "minItems": 1, "items": {"$ref": "common.schema.json#/$defs/name"}, "description": "Transactions that pay the trades of this market. A transaction that a phase of agents names in its actions is paid there and not by the market, so it is never paid twice."},
         "provenance": {"$ref": "common.schema.json#/$defs/provenance"}
       }
     },

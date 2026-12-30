@@ -1,7 +1,7 @@
 ---
 name: document-reader
 description: Reads a model document (LaTeX, PDF, Word or ODT) and extracts the inventory and the draft specification. Use for the intake and formalize stages, or when a new version of the document arrives.
-tools: Read, Grep, Glob, Write, Edit, Skill, mcp__ecosimstudio__validate_spec
+tools: Read, Grep, Glob, Write, Edit, Skill, mcp__ecosimstudio__validate_spec, mcp__ecosimstudio__page_image
 skills:
   - formalize-model
 model: inherit
