@@ -355,10 +355,11 @@ def restore(root, backup):
 
 def check_imports(root):
     """Import agents/ and spaces/ in a separate process; error text or None."""
+    from .results import clean_environment  # not above: results needs projects, which needs this module
     command = [sys.executable, '-m', 'ecosim_studio.migrate', '--check', str(Path(root).resolve())]
     try:
         done = subprocess.run(command, cwd=Path(__file__).resolve().parent.parent,
-                              env=dict(os.environ, PYTHONDONTWRITEBYTECODE='1'),
+                              env=clean_environment(PYTHONDONTWRITEBYTECODE='1'),
                               stdin=subprocess.DEVNULL, capture_output=True, text=True,
                               encoding='utf-8', errors='replace', timeout=CHECK_TIMEOUT)
     except subprocess.TimeoutExpired:

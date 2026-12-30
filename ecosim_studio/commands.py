@@ -138,8 +138,25 @@ def _run(root, args):
 
 def _calibrate(root, args):
     from .tools import Toolbox
-    result = Toolbox(root).run_calibration(args.request)
+    box = Toolbox(root)
+    result = box.run_calibration(args.request)
     show(result['findings'])
+    if 'execution' in result:  # a sweep, which runs the model
+        execution = result['execution']
+        print(f'Execution {execution}: {result["runs"]} runs, about {result["estimated_seconds"]} seconds')
+        state = box.wait(execution)
+        if state != 'done':
+            show(box.get_run_status(execution)['findings'], True)
+            print(f'State: {state}')
+            return 1
+        found = box.sweep_results(execution)
+        print(f'{"parameter":<28}{"value":>12}  {"outcome":<32}{"mean":>14}{"deviation":>12}{"runs":>6}')
+        for s in found['summary']:
+            numbers = ['-' if s[k] is None else f'{s[k]:.5g}' for k in ('mean', 'std')]
+            print(f'{s["parameter"]:<28}{s["value"]:>12g}  {s["outcome"]:<32}{numbers[0]:>14}{numbers[1]:>12}'
+                  f'{s["runs"]:>6}')
+        print(f'Table: {found["path"]}; report: {found["report"]}')
+        return 0
     print(f'{result["result"]}; report: {result["report"]}')
     return 0
 

@@ -109,7 +109,7 @@ class Workspace:
         return projects
 
     def project_path(self, name):
-        check_name(name, 'Projeto')
+        check_name(name, 'project')
         external = self._registry().get('external', {})
         path = Path(external[name]) if name in external else self.projects_dir / name
         if not is_project(path):
@@ -124,15 +124,15 @@ class Workspace:
     # ------------------------------------------------------------------
 
     def _check_free(self, name):
-        check_name(name, 'Projeto')
+        check_name(name, 'project')
         if (self.projects_dir / name).exists() or name in self._registry().get('external', {}):
             raise StudioError(f'A project named {name} already exists')
 
     def create_project(self, name, agent_type='Agent', space_type='Market'):
         """Create a new runnable project with one agent type and one space."""
         self._check_free(name)
-        check_name(agent_type, 'Tipo de agente')
-        check_name(space_type, 'Space type')
+        check_name(agent_type, 'agent type')
+        check_name(space_type, 'space type')
         path = self.projects_dir / name
         for sub in ('models', 'scenarios', 'agents', 'spaces', 'runs', 'results', 'analisys'):
             (path / sub).mkdir(parents=True)
@@ -166,7 +166,7 @@ class Workspace:
             registry.setdefault('external', {})[name] = str(source)
             self._save_registry(registry)
         else:
-            raise StudioError('mode deve ser copy ou link')
+            raise StudioError('mode must be copy or link')
         return self.project(name)
 
     def remove_link(self, name):
@@ -183,7 +183,7 @@ class Workspace:
         A registered (linked) project is only unregistered: its folder, which
         lives outside the workspace, is never touched.
         """
-        check_name(name, 'Projeto')
+        check_name(name, 'project')
         registry = self._registry()
         external = registry.get('external', {})
         if name in external:
@@ -200,12 +200,12 @@ class Workspace:
         return {'name': name, 'path': str(path), 'deleted_folder': True}
 
     def delete_executions(self, project_name):
-        folder = self.executions_dir / check_name(project_name, 'Projeto')
+        folder = self.executions_dir / check_name(project_name, 'project')
         if folder.is_dir():
             shutil.rmtree(folder)
 
     def executions_of(self, project_name):
-        folder = self.executions_dir / check_name(project_name, 'Projeto')
+        folder = self.executions_dir / check_name(project_name, 'project')
         try:
             path = self.project_path(project_name)
         except StudioError:
@@ -244,8 +244,8 @@ def scan_definitions(path):
     for dirpath, dirnames, filenames in os.walk(root):
         relative_dir = Path(dirpath).relative_to(root)
         depth = len(relative_dir.parts)
-        dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS
-                             and not d.startswith('.')) if depth < MAX_DEPTH else []
+        dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS and not d.startswith('.')
+                             and (*relative_dir.parts, d) != ('calibration', 'sweeps')) if depth < MAX_DEPTH else []
         legacy = next((kind for kind in KINDS
                        if relative_dir.parts == (DEFAULT_DIRS[kind],)), None)
         for name in sorted(filenames):
@@ -349,7 +349,7 @@ def clean_model(data):
     """Normalize a model definition and drop the name fields repeated in keys."""
     model = normalize_model_defs(data)
     if not isinstance(model, dict):
-        raise StudioError('O modelo deve ser um objeto JSON')
+        raise StudioError('The model must be a JSON object')
     model['schedule'] = {name: {k: v for k, v in d.items() if k != 'schedule_name'}
                          for name, d in model['schedule'].items()}
     model['spaces'] = {name: {k: v for k, v in d.items() if k != 'space_name'}
@@ -360,7 +360,7 @@ def clean_model(data):
         try:
             agent['no_of_agents'] = int(agent.get('no_of_agents', 0))
         except (TypeError, ValueError):
-            raise StudioError(f'no_of_agents de {name} deve ser um inteiro')
+            raise StudioError(f'no_of_agents of {name} must be a whole number')
     return model
 
 
@@ -407,7 +407,7 @@ class Project:
         parent = parent.resolve()
         if not parent.is_dir():
             raise StudioError(f'Destination folder {parent} does not exist')
-        target = parent / check_name(name or self.name, 'Nome')
+        target = parent / check_name(name or self.name, 'name')
         if target.exists():
             raise StudioError(f'{target} already exists')
         source = self.path.resolve()
@@ -492,7 +492,7 @@ class Project:
         except (json.JSONDecodeError, UnicodeDecodeError) as error:
             raise StudioError(f'{relative} is not valid JSON: {error}')
         if not isinstance(raw, dict):
-            raise StudioError(f'{relative} deve conter um objeto JSON')
+            raise StudioError(f'{relative} must contain a JSON object')
         return relative, raw
 
     def _write(self, kind, filename, data):

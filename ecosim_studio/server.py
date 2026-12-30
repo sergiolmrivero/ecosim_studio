@@ -227,7 +227,7 @@ def codegen_write(studio, q, body, project):
         files = {k: v for k, v in files.items() if k in selected}
     target = body.get('target', 'skeleton')
     if target not in ('skeleton', 'project'):
-        raise StudioError('target deve ser skeleton ou project')
+        raise StudioError('target must be skeleton or project')
     return codegen.write_files(p.path, files, target, bool(body.get('overwrite')))
 
 
@@ -267,7 +267,7 @@ def start_execution(studio, q, body, project):
     try:
         seed = int(body.get('seed', 42))
     except (TypeError, ValueError):
-        raise StudioError('A semente deve ser um inteiro')
+        raise StudioError('The seed must be a whole number')
     problem = migrate.run_problem(p.path)
     if problem:
         raise StudioError(problem)
@@ -328,6 +328,21 @@ def execution_distribution(studio, q, body, project, exec_id):
     return studio.executions.distribution(
         project, exec_id, q.get('observer'), q.get('var'), q.get('step'),
         q.get('scenario'), q.get('run'), q.get('bins', 25))
+
+
+@route('GET', '/api/projects/<project>/executions/<exec_id>/comparison')
+def execution_comparison(studio, q, body, project, exec_id):
+    """The scenarios of an execution against a base scenario; with csv=1 as a file."""
+    variables = [v for v in q.get('vars', '').split(',') if v]
+    try:
+        first, last = (int(q[k]) if q.get(k) else None for k in ('from', 'to'))
+    except ValueError:
+        raise StudioError('Periods must be whole numbers')
+    chosen = (project, exec_id, q.get('observer'), q.get('stat', 'mean'), variables, q.get('base'), first, last)
+    if q.get('csv') == '1':
+        return ('text/csv; charset=utf-8', studio.executions.comparison_csv(*chosen).encode('utf-8'),
+                f'{project}_{exec_id}_comparison.csv')
+    return studio.executions.compare(*chosen)
 
 
 @route('GET', '/api/projects/<project>/executions/<exec_id>/csv')
@@ -464,9 +479,10 @@ def make_handler(studio):
 
 def serve(workspace_dir, host='127.0.0.1', port=8765):
     studio = Studio(workspace_dir)
+    studio.jobs.access.local = host in ('127.0.0.1', 'localhost', '::1')
     httpd = ThreadingHTTPServer((host, port), make_handler(studio))
-    print(f'EcoSimStudio em http://{host}:{port}  (workspace: {studio.workspace.root})')
-    print('Ctrl+C para encerrar.')
+    print(f'EcoSimStudio at http://{host}:{port}  (workspace: {studio.workspace.root})')
+    print('Press Ctrl+C to stop.')
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:

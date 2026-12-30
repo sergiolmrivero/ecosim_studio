@@ -22,6 +22,8 @@
     <button class="btn ghost danger project-only" id="btn-delete-project" type="button">Delete</button>
     <span class="spacer"></span>
     <span class="muted small" id="project-path"></span>
+    <button class="btn ghost" id="btn-key" type="button">Claude access</button>
+    <span id="language"></span>
     <button class="btn ghost icon" id="btn-theme" type="button" title="Toggle light/dark theme" aria-label="Toggle theme">◐</button>
   </header>
 
@@ -74,7 +76,7 @@
           <label class="btn primary" for="start-files">Browse…</label>
           <span id="start-chosen" aria-live="polite"></span>
         </div>
-        <p class="muted small">Choose a LaTeX file, a PDF, or a ZIP archive with all files, or drop it here. For a LaTeX document in several folders use a ZIP archive. Your files are copied and not changed.</p>
+        <p class="muted small">Choose a LaTeX, Markdown, Word or ODT file, a PDF, or a ZIP archive with all files, or drop it here. For a LaTeX document in several folders use a ZIP archive. Your files are copied and not changed.</p>
       </div>
       <p class="warn-inline small hidden" id="start-problem" role="alert"></p>
       <label>Project name <input name="name" required maxlength="80" pattern="[A-Za-z0-9][A-Za-z0-9_.\-]*" title="Letters, numbers, _ . -" autocomplete="off"></label>
@@ -189,6 +191,32 @@
     </form>
   </dialog>
 
+  <dialog id="dlg-key">
+    <form method="dialog" class="dialog-form" autocomplete="off">
+      <h3>How do you want to use Claude?</h3>
+      <p class="small">Claude reads your document and writes the model. Everything else in EcoSimStudio works without it.</p>
+      <fieldset class="radio-row" id="claude-way">
+        <label><input type="radio" name="way" value="key"> <span>With an API key: EcoSimStudio does all steps itself. Anthropic bills the use by amount.</span></label>
+        <label><input type="radio" name="way" value="plan"> <span>With my Claude plan (for example Pro or Max): the Claude steps are done in Claude Code and count towards the limits of the plan.</span></label>
+      </fieldset>
+      <div id="way-key">
+        <p class="small"><a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener noreferrer">Create a key in the Claude Console</a> and copy it here. It is a password with which Anthropic recognises your account. A plan of claude.ai does not include it.</p>
+        <p class="small" id="key-state"></p>
+        <p class="warn-inline" id="key-problem"></p>
+        <label>Anthropic API key <input type="password" id="key-field" required placeholder="sk-ant-…" autocomplete="off" autocapitalize="off" spellcheck="false" data-1p-ignore data-lpignore="true"></label>
+        <p class="warn-inline" id="key-message" role="status"></p>
+        <p class="muted small">The key stays in the memory of EcoSimStudio until it stops. It is not saved, not even in your project, and is sent only to Anthropic. Checking it costs nothing, but does not show whether your account has credit.</p>
+      </div>
+      <div id="way-plan"></div>
+      <div class="dialog-actions">
+        <button class="btn ghost danger hidden" type="button" id="key-remove">Remove the key</button>
+        <button class="btn ghost" value="cancel" formnovalidate>Cancel</button>
+        <button class="btn primary" value="ok" id="key-use">Check and use</button>
+        <button class="btn primary" type="button" id="plan-use">Use my plan</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="dlg-approve">
     <form method="dialog" class="dialog-form">
       <h3>Approve the specification?</h3>
@@ -219,9 +247,13 @@
   <div id="tooltip" class="tooltip hidden" role="status"></div>
 
   <script src="/static/vendor/katex/katex.min.js"></script>
+  <script src="/static/i18n/pt-BR.js"></script>
+  <script src="/static/i18n.js"></script>
   <script src="/static/charts.js"></script>
   <script src="/static/app.js"></script>
+  <script src="/static/key.js"></script>
   <script src="/static/spec.js"></script>
+  <script src="/static/sweeps.js"></script>
   <script src="/static/document.js"></script>
   <script src="/static/verification.js"></script>
 </body>

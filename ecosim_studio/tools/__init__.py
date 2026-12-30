@@ -13,6 +13,7 @@ import tempfile
 import time
 from pathlib import Path
 
+from ..calibration import sweep as sweeps
 from .. import calibration, generate, spec as specification, validation
 from ..checks import runs as run_checks
 from ..project import (ProjectError, approved, blocking, digest, finding, is_spec_project,
@@ -313,11 +314,63 @@ class Toolbox:
 
     def run_calibration(self, request):
         """Run a calibration request that the user has approved."""
+        path, data = calibration.request_path(self.root, request)
+        if calibration.is_sweep(data):
+            return self._start_sweep(request)
         path, report = calibration.run(self.root, request)
         if report['result'] == 'not_solved':
             raise ProjectError('NOT_SOLVED', f'The values cannot be used; see {path}',
                                report['checks'])
         return answer(report['checks'], report=path, result=report['result'])
+
+    # parameter sweeps -----------------------------------------------------
+
+    def sweep_plan(self, request):
+        """Size, time and findings of a sweep, before anything is run or approved."""
+        spec = specification.require_approved(self.root)
+        points, scenarios, findings = sweeps.plan(self.root, request, spec)
+        runs = len(points) * request['routines'][0]['runs_per_point']
+        notes, seconds = [f['message'] for f in findings], None
+        if points:
+            periods = scenarios['scenarios']['point_1']['scenario_parameters']['no_of_steps']
+            seconds = self.estimate(runs, periods)
+            time_needed = f'{max(seconds, 2)} seconds' if seconds < 120 else f'{seconds / 60:.0f} minutes'
+            notes.insert(0, f'Points: {len(points)}; runs: {runs}, each of {periods} periods; time needed: '
+                         f'about {time_needed}')
+        return {'points': points, 'scenarios': scenarios, 'findings': findings, 'runs': runs,
+                'estimated_seconds': seconds, 'notes': notes}
+
+    def _start_sweep(self, request):
+        path, data, spec, findings = calibration.ready(self.root, request)
+        self.run_obstacles()
+        plan = self.sweep_plan(data)
+        findings += plan['findings']
+        if blocking(findings):
+            raise ProjectError('NOT_SOLVED', 'The sweep cannot be run', findings)
+        folder = sweeps.write(self.root, path.stem, data, plan['points'], plan['scenarios'])
+        execution = self.executions.start(
+            self.project, generate.CONFIG_FILES[0], f'{folder}/scenarios.json', sweeps.seed_of(spec, data),
+            label=f'Sweep {path.stem}', options={'time_limit': max(VERIFY_SECONDS, 3 * plan['estimated_seconds']),
+                                                 'memory_limit': MEMORY_GB})
+        sweeps.started(self.root, folder, execution, plan['findings'])
+        return answer(findings, execution=execution, runs=plan['runs'],
+                      estimated_seconds=plan['estimated_seconds'])
+
+    def sweep_results(self, execution):
+        """Table and summary of a finished sweep, by value of each parameter."""
+        folder, sweep = sweeps.of_execution(self.root, execution)
+        if 'report' not in sweep:
+            exec_dir = self._finished(execution)
+            findings = run_checks.accounting(exec_dir, self.spec())[0]
+            sweeps.collect(self.root, folder, exec_dir, self.spec(), findings)
+        found = sweeps.results(self.root, folder)
+        if blocking(found['checks']):
+            raise ProjectError('NOT_SOLVED', 'The accounts of these runs do not close, so the results must not '
+                               'be used', found['checks'])
+        rows, more = found.pop('rows'), {}
+        if len(rows) > LIMIT:
+            more = {'truncated': True, 'total': len(rows)}
+        return answer(found.pop('checks'), **found, rows=rows[:LIMIT], **more)
 
 
 # ----------------------------------------------------------------------
@@ -357,6 +410,7 @@ TOOLS = {
     'check_accounting': _schema(['execution'], execution=EXECUTION,
                                 period={'type': 'integer', 'minimum': 0}),
     'run_calibration': _schema(['request'], request=TEXT),
+    'sweep_results': _schema(['execution'], execution=EXECUTION),
 }
 
 

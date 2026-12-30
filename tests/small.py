@@ -33,6 +33,9 @@ def read_spec(status='confirmed'):
 def inventory(root):
     """What a document reader would write for the small document."""
     data = documents.scan(root)
+    if 'converted' in data or data['main'].endswith('.md'):
+        latex = from_converted(root, data)
+        return with_pages(data, latex) if 'pdf' in data else latex
     if 'pdf' in data:
         return with_pages(data, None if data['main'].endswith('.pdf') else from_latex(root, data))
     return from_latex(root, data)
@@ -89,14 +92,32 @@ def from_latex(root, data):
         'items': items, 'differences': []}
 
 
-def new(target, tex=True, pdf=None):
-    """A project with the document only: LaTeX, or a file of small_model/pdf, or both."""
+def from_converted(root, data):
+    """The inventory of a Markdown, Word or ODT file: the user's file is the document."""
+    found, items = from_latex(root, data), printed_numbers()
+    facts = data.get('converted') or {'format': 'markdown', 'source_sha256': data['read_files'][data['main']]}
+    equations = [i for i in found['items'] if i['type'] == 'equation']
+    for number, item in enumerate(equations, 1):
+        item['id'] = items[str(number)]['id']
+    for item in found['items']:
+        for place in item['locations']:
+            place['format'] = facts['format']
+    found['documents'][0].update(format=facts['format'], sha256=facts['source_sha256'])
+    return found
+
+
+def new(target, tex=True, pdf=None, word=None, markdown=False):
+    """A project with the document only: LaTeX, or a file of small_model/pdf, /word or /markdown, or two of them."""
     target = Path(target)
     (target / 'docs/source').mkdir(parents=True)
     if tex:
         shutil.copy2(SMALL / TEX, target / TEX)
     if pdf:
         shutil.copy2(SMALL / 'pdf' / pdf, target / 'docs/source/model.pdf')
+    if markdown:
+        shutil.copy2(SMALL / 'markdown/model.md', target / 'docs/source')
+    if word:
+        shutil.copy2(SMALL / 'word' / word, target / 'docs/source' / word)
     return target
 
 

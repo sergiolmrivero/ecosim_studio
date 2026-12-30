@@ -91,13 +91,13 @@ class Routes(Case):
     def test_the_file_window_offers_what_can_be_read(self):
         script = (Path(documents.__file__).parent / 'static/spec.js').read_text(encoding='utf-8')
         offered = script.split("const ACCEPT = '", 1)[1].split("'", 1)[0].split(',')
-        self.assertEqual(set(offered), documents.TEXT | documents.IMAGES | {'.zip'})
+        self.assertEqual(set(offered), documents.TEXT | documents.IMAGES | documents.WORD | {'.zip'})
 
     def test_from_upload_to_specification(self):
         self.call('POST', '/api/projects/document', {'name': 'paper'})
         base = '/api/projects/paper'
         self.assertTrue(self.call('GET', base)['from_document'])
-        self.call('POST', f'{base}/documents?name=a.docx', raw=b'x', status=415)
+        self.call('POST', f'{base}/documents?name=a.doc', raw=b'x', status=415)
         self.call('POST', f'{base}/documents?name=model.tex', raw=b'x', status=403, token=False)
         self.call('POST', f'{base}/documents?name=model.tex', raw=(small.SMALL / small.TEX).read_bytes())
         self.call('POST', f'{base}/jobs', {'stage': 'intake'}, 403)

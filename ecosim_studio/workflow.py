@@ -21,8 +21,8 @@ from pathlib import Path
 
 from . import (calibration, checks, documents, generate, guard, pdf, revision, spec as specification,
                validation)
-from .project import (HERE, INVENTORY, SPEC, STAGES, STATE, ProjectError, approved, blocking, digest,
-                      finding, now, read_json, record_approval, schema_findings, write_json)
+from .project import (APPROVALS, HERE, INVENTORY, SPEC, STAGES, STATE, ProjectError, approved, blocking,
+                      digest, finding, now, read_json, record_approval, removed, schema_findings, write_json)
 from .spec import Spec, effective_state, require_approved
 from .tools import Toolbox
 
@@ -213,6 +213,17 @@ def _snapshot_of_work(root):
     return state, progress, lock
 
 
+def _without_removed(root, details):
+    """The messages of the reading, without those about files that the user has removed since."""
+    gone, reading = removed(root), details.get('intake', {})
+    if not gone or not reading.get('findings'):
+        return details
+    main = (read_json(Path(root) / documents.SCAN) or {}).get('main')
+    left = [] if main in gone else [
+        f for f in reading['findings'] if not any(p in f['message'] for p in gone)]
+    return {**details, 'intake': {**reading, 'findings': left}}
+
+
 def status(root):
     """State of all stages, compared with the files, and what to do next. Writes nothing."""
     root = Path(root)
@@ -233,7 +244,7 @@ def status(root):
         if following is None and entry['state'] != 'done':
             following = stage
     return {**state, 'next': following, 'lock': lock,
-            'details': progress['stages'], 'labels': LABELS, 'consent_text': CONSENT,
+            'details': _without_removed(root, progress['stages']), 'labels': LABELS, 'consent_text': CONSENT,
             'models': MODELS, 'model': progress.get('model') or MODELS['default'],
             'approvals_needed': approvals_needed(root), 'conflicts': _conflicts(root)}
 
@@ -256,8 +267,10 @@ def approvals_needed(root):
     for path in sorted(folder.glob('*.json')) if folder.is_dir() else ():
         data = read_json(path)
         if not approved(root, 'calibration', data):
+            sweep = isinstance(data, dict) and calibration.is_sweep(data)
             found.append({'action': 'calibration', 'request': path.relative_to(root).as_posix(),
-                          'text': f'Calibration request {path.name}', 'content': data,
+                          'text': f'Parameter sweep {path.stem}' if sweep else
+                          f'Calibration request {path.name}', 'content': data,
                           'notes': _notes(root, data)})
     for result in calibration.results_to_accept(root):
         found.append({'action': 'calibration_result', 'text': 'Accept the steady state that the program '
@@ -279,7 +292,10 @@ def approvals_needed(root):
 def _notes(root, request):
     """What the user should know before allowing a calibration request."""
     try:
-        return [f['message'] for f in calibration.check_request(root, request) if f['code'] == 'CA-10']
+        findings = calibration.check_request(root, request)
+        if calibration.is_sweep(request) and not blocking(findings):
+            return Toolbox(root).sweep_plan(request)['notes']
+        return [f['message'] for f in findings if f['code'] == 'CA-10']
     except ProjectError:
         return []
 
@@ -314,7 +330,22 @@ def set_options(root, budget=None, model=None):
 def consent_given(root):
     """Consent holds for the files that the user knew; a new document needs a new one."""
     return bool(load(root).get('consent', {}).get('document_sent_to_claude')) and \
-        approved(root, 'consent', documents.sources(root))
+        any(documents.sources(root).items() <= entry['content'].items() for entry in
+            (read_json(Path(root) / APPROVALS) or {}).get('consent', {}).values())
+
+
+def remove_files(root, paths):
+    """Leave files of the document out. A stage that did not use them stays valid."""
+    valid = {'intake'} & set(finished(root))
+    again = documents.remove(root, paths, bool(valid))
+    if valid and not again:
+        still_valid(root, valid)
+
+
+def restore_files(root, paths):
+    valid = {'intake'} & set(finished(root))
+    if documents.restore(root, paths) and valid:
+        still_valid(root, valid)
 
 
 # ----------------------------------------------------------------------
@@ -547,7 +578,7 @@ class Context:
                     self._forget()
                     raise ProjectError('BUDGET', 'The budget of this project is used up. Raise it to '
                                        'continue; everything finished is kept')
-            self.tell(f'{role.replace("-", " ").capitalize()} starts: {task}', job=job['job'])
+            self.tell(f'{role.replace("-", " ").capitalize()} starts', job=job['job'])
             try:
                 self.agent.run(self, job)
             except JobFailed as error:
@@ -696,7 +727,7 @@ def run_stage(root, stage, agent=None, run_id=None, echo=lambda event: None, mor
         state, message, findings = pause.state, str(pause), pause.findings
     except (ProjectError, JobFailed) as error:
         needs = getattr(error, 'code', '') in ('APPROVAL_REQUIRED', 'NO_CONSENT', 'BUDGET',
-                                               'MAIN_FILE', 'NOT_SOLVED', 'NO_PDF') or \
+                                               'MAIN_FILE', 'NOT_SOLVED', 'NO_PDF', 'NO_PANDOC') or \
             getattr(error, 'reason', '') == 'budget'
         state, message = 'needs_user' if needs else 'failed', str(error)
         findings = getattr(error, 'findings', [])
@@ -759,6 +790,11 @@ def _without_document(root):
     return data is not None and not data['metadata']['documents'] and not documents.sources(root)
 
 
+def _is_missing(f):
+    """A lost part of the document, which the user may allow."""
+    return f['code'] in ('IN-01', 'IN-10') and f['severity'] == 'blocking'
+
+
 def _intake(context):
     root = context.root
     if _without_document(root):
@@ -772,15 +808,17 @@ def _intake(context):
         context.tell(f'Pages of the PDF: {len(pages)}, of these scanned: '
                      f'{sum(p["scanned"] for p in pages)}; numbered equations found: '
                      f'{sum(len(p["equation_numbers"]) for p in pages)}')
-    missing = [f for f in documents.file_findings(found) if f['code'] == 'IN-01'
+    missing = [f for f in documents.file_findings(found) if _is_missing(f)
                and not approved(root, 'missing_file', f['message'])]
     if missing:
         raise Pause('A part of the document is missing. Add the file, or allow to continue without '
                     'it', missing)
+    if 'converted' in found:
+        context.tell(f'The document was converted; formulas found: {found["converted"]["formulas_converted"]}')
 
     def check():
         findings = documents.check_inventory(root)
-        return [f for f in findings if not (f['code'] == 'IN-01' and
+        return [f for f in findings if not (_is_missing(f) and
                                             approved(root, 'missing_file', f['message']))]
     images = f'images of the {len(pages)} pages are in {pdf.PAGES}/ as 1.png to {len(pages)}.png'
     if found['main'].endswith('.pdf'):
@@ -789,6 +827,13 @@ def _intake(context):
     else:
         task = (f'Build the inventory of {found["main"]}. The program has listed files, macros and '
                 f'displayed equations with their lines in {documents.SCAN}')
+        if documents.format_of(found['main']) == 'markdown':
+            task += ('. The document is Markdown with LaTeX equations: in each location "format" is "markdown"')
+        if 'converted' in found:
+            facts = found['converted']
+            task += (f'. The document was converted to LaTeX: read {facts["path"]}. In each location "document" '
+                     f'is {found["main"]}, "format" is "{facts["format"]}" and "file" is {facts["path"]}. Formulas '
+                     f'in the original: {facts["formulas_in_document"]}, converted: {facts["formulas_converted"]}')
         if pages:
             task += (f'. The PDF {found["pdf"]["path"]} is a version of the same document; the {images}. '
                      'Compare the two and list each difference')
@@ -1013,12 +1058,12 @@ def _calibrate(context):
     root = context.root
     spec = require_approved(root)
     done = {read_json(p).get('request_hash') for p in (root / calibration.REPORTS).glob('*.json')
-            if read_json(p)['result'] != 'not_solved'}
+            if read_json(p)['result'] != 'not_solved' and 'sweep_results' not in read_json(p)}
 
     def open_requests():
         found = []
         for path in sorted((root / calibration.REQUESTS).glob('*.json')):
-            if digest(read_json(path)) not in done:
+            if digest(read_json(path)) not in done and not calibration.is_sweep(read_json(path)):
                 found.append(path.relative_to(root).as_posix())
         return found
     missing = calibration.missing_values(root, spec)

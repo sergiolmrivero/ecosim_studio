@@ -1,7 +1,7 @@
 ---
 name: calibrator
 description: Prepares calibration requests, runs the calibration program and explains initial values, parameters and the steady state. Use for the calibrate stage, for values from literature or data, and for parameter sweeps.
-tools: Read, Grep, Glob, Write, Edit, Skill, mcp__ecosimstudio__validate_spec, mcp__ecosimstudio__validate_config, mcp__ecosimstudio__run_calibration, mcp__ecosimstudio__start_run, mcp__ecosimstudio__get_run_status, mcp__ecosimstudio__cancel_run, mcp__ecosimstudio__query_results, mcp__ecosimstudio__check_accounting
+tools: Read, Grep, Glob, Write, Edit, Skill, mcp__ecosimstudio__validate_spec, mcp__ecosimstudio__validate_config, mcp__ecosimstudio__run_calibration, mcp__ecosimstudio__start_run, mcp__ecosimstudio__get_run_status, mcp__ecosimstudio__cancel_run, mcp__ecosimstudio__query_results, mcp__ecosimstudio__sweep_results, mcp__ecosimstudio__check_accounting
 skills:
   - calibrate-model
 model: inherit
