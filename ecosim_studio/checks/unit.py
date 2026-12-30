@@ -278,7 +278,7 @@ def _means(model_data, agent, transaction):
 # tests written into the project
 # ----------------------------------------------------------------------
 
-def run_project_tests(project, items, result):
+def run_project_tests(project, items, result, without=()):
     """UN-07: the tests in tests/, in economic words where they name an equation."""
     if not (project / 'tests').is_dir():
         return
@@ -288,12 +288,14 @@ def run_project_tests(project, items, result):
         for test in tests:
             if isinstance(test, unittest.TestSuite):
                 collect(test)
+            elif test.id() in without:
+                continue
             elif not items or any(i in (inspect.getdoc(getattr(
                     test, getattr(test, '_testMethodName', ''), None)) or '') for i in items):
                 suite.addTest(test)
     collect(unittest.TestLoader().discover(str(project / 'tests')))
     outcome = unittest.TextTestRunner(stream=io.StringIO(), verbosity=0).run(suite)
-    known = {i for f in result.findings for i in f['items']}
+    known = {i for f in result.findings if f['severity'] == 'blocking' for i in f['items']}
     result.passed += outcome.testsRun - len(outcome.failures) - len(outcome.errors)
     for test, trace in outcome.failures + outcome.errors:
         text = test.shortDescription() or test.id()
@@ -309,6 +311,7 @@ def main(argv=None):
     parser.add_argument('--project', required=True)
     parser.add_argument('--out', required=True)
     parser.add_argument('--items', default='')
+    parser.add_argument('--without', default='', help='tests that are out of date')
     parser.add_argument('--time-limit', type=float, default=300)
     parser.add_argument('--memory-limit', type=float, default=4)
     args = parser.parse_args(argv)
@@ -339,7 +342,7 @@ def main(argv=None):
     for transaction in spec.data['transactions']:
         if not items or transaction['id'] in items:
             check_payment(spec, transaction, result)
-    run_project_tests(project, items, result)
+    run_project_tests(project, items, result, set(args.without.split(',')))
     write({'findings': result.findings, 'passed': result.passed, 'failed': result.failed})
     return 0
 

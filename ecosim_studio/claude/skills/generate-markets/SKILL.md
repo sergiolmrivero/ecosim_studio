@@ -15,7 +15,7 @@ description: Explains the general market of a model - matching, prices, rationin
 The program writes one small class for each market. Its rules stand in `utils/model_data.py`, taken from the specification. In a market phase the general market:
 
 1. asks the agents of both sides for their demand or offer (their method with the name of the phase);
-2. lets the matching rule propose pairs. 
+2. lets the matching rule propose pairs.
    - `random`: buyers in random order meet sellers in random order until they have enough or have seen the number of partners given in the specification;
    - `best_price`: each buyer looks at this number of random sellers and takes the best offers first. With `observed_per: unit` the buyer looks at new sellers for each unit, for example for each vacant job;
    - `partner_switching`: each buyer stays with the last seller, or changes to the best of the observed ones with the probability of the switching equation. The market keeps the last sellers, and gives each buyer a random one when a run starts;

@@ -637,6 +637,8 @@ def used_items(spec, path, name, node):
     if folder == 'agents/equations':
         e = spec.equations.get(equation_of(node))
         return {e['id']: digest([e['inputs'], e['output'], e['cases'], e['latex']])} if e else {}
+    if folder == 'tests':
+        return _described_items(spec, node)
     found = {}
     if folder == 'spaces' and module in spec.markets:
         found[module] = digest({k: v for k, v in spec.markets[module].items() if k != 'provenance'})
@@ -661,6 +663,58 @@ def used_items(spec, path, name, node):
                 m = spec.markets[part.value]
                 found[m['id']] = digest([m['demand_side'], m['supply_side'], m['price_rule'],
                                          spec.settled_at_once(m)])
+    return found
+
+
+def _described_items(spec, node):
+    """Equations and phases that a test names in its docstring, with what they calculate."""
+    def meaning(e):
+        return [e['inputs'], e['output'], e['cases']]
+    found, phases = {}, {p['id']: p for p in spec.phases}
+    for name in re.findall(r'\w+(?:\.\w+)?', ast.get_docstring(node) or ''):
+        if name in spec.equations:
+            found[name] = digest(meaning(spec.equations[name]))
+        elif name in phases:
+            actions = phases[name]['actions']
+            found[name] = digest([[[a['uses'], a.get('ref')] for a in actions],
+                                  [meaning(spec.equations[a['ref']]) for a in actions
+                                   if a['uses'] == 'equation' and a.get('ref') in spec.equations]])
+    return found
+
+
+def describe_old_tests(root, spec):
+    """Manifests before version 0.5.1 do not say what a test describes; ``spec`` is the
+    specification for which the tests were written."""
+    path = Path(root) / MANIFEST
+    manifest = read_json(path) or {'files': []}
+    names = {f'{f["path"]}: {u["name"]}' for f in manifest['files'] for u in f['units']
+             if f['path'].startswith('tests/') and not u['depends_on']
+             and (Path(root) / f['path']).is_file()}
+    if names:
+        record_use(root, spec, names)
+
+
+def outdated_tests(root, spec):
+    """['tests/test_more.py: More.test_output', ...]: tests by Claude whose items have changed.
+
+    A test that the user wrote or edited is never set aside.
+    """
+    found = []
+    for file in (read_json(Path(root) / MANIFEST) or {'files': []})['files']:
+        path = file['path']
+        if not path.startswith('tests/') or path == 'tests/test_equations.py' or \
+                not (Path(root) / path).is_file():
+            continue
+        try:
+            nodes = units((Path(root) / path).read_text(encoding='utf-8'))
+        except SyntaxError:
+            continue
+        for u in file['units']:
+            node = nodes.get(u['name'])
+            if node is not None and u['name'].split('.')[-1].startswith('test') and \
+                    u['written'] == digest(ast.dump(node)) and \
+                    changed_items(spec, path, u['name'], node, u['depends_on']):
+                found.append(f'{path}: {u["name"]}')
     return found
 
 

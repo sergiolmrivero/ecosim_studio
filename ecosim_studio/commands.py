@@ -188,6 +188,7 @@ def _status(root, args):
         print(f'\nWaits for permission ({need["action"]}): {need["text"]}')
         for v in need.get('values', []):
             number = v['value'].get('value', v['value'].get('dist'))
+            number = f'{number:.10g}' if isinstance(number, float) else number
             print(f'  {v["variable"]} = {number}'
                   + (f' (document: {v["document_value"]})' if 'document_value' in v else ''))
         for note in need.get('notes', []) if need['action'] == 'calibration_result' else ():

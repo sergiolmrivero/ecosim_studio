@@ -373,6 +373,10 @@ class Guard(Case):
         """An agent must know the format of the files that it writes."""
         for name in {n for names in workflow.FORMATS.values() for n in names} | {'common'}:
             path = guard.HERE / 'schemas' / f'{name}.schema.json'
+            self.assertIsNone(guard.refusal(self.model, 'document-reader', 'Glob', {
+                'path': str(path.parent), 'pattern': '*.json'}))
+            self.assertIn('outside', guard.refusal(self.model, 'document-reader', 'Glob', {
+                'path': str(guard.HERE), 'pattern': '*.py'}))
             self.assertTrue(path.is_file(), name)
             self.assertIsNone(guard.refusal(self.model, 'document-reader', 'Read',
                                             {'file_path': str(path)}))

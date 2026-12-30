@@ -6,6 +6,7 @@ import unittest
 import small
 from ecosim_studio import generate, guard, revision, spec, workflow
 from ecosim_studio.project import SPEC, ProjectError, digest, read_json, schema_findings, write_json
+from ecosim_studio.tools import Toolbox
 from test_workflow import Case as WorkflowCase
 
 FIRM = 'agents/equations/firm.py'
@@ -149,6 +150,70 @@ class Regeneration(Case):
         self.assertEqual(fingerprints(root), before)
         units = {u['name']: u for f in read_json(path)['files'] for u in f['units']}
         self.assertIn('firm.price', units['Firm.firm_plans']['depends_on'])
+
+
+class TestsOfChangedEquations(Case):
+    """UN-07: found with real Claude agents. The code could never be finished."""
+    TEST = ('import sys\nimport unittest\nfrom pathlib import Path\n\n'
+            'sys.path.insert(0, str(Path(__file__).resolve().parent.parent))\n\n'
+            'from agents.equations.firm import FirmEquations  # noqa: E402\n\n\n'
+            'class Hand(unittest.TestCase):\n'
+            '    def test_price(self):\n        """Equation: firm.price"""\n'
+            '        self.assertAlmostEqual(FirmEquations.price(0.25, 1, 2), 0.625)\n\n'
+            '    def test_output(self):\n        """Equation: firm.output"""\n'
+            '        self.assertEqual(FirmEquations.output(2, 9), 18)\n')
+    PRICE = 'tests/test_hand.py: Hand.test_price'
+
+    def changed_model(self, edit=None):
+        root = self.model()
+        (root / 'tests/test_hand.py').write_text(self.TEST)
+        generate.save_manifest(root, spec.Spec(spec.load(root)), only='tests/test_hand.py')
+        if edit:
+            self.edit(root, *edit, path='tests/test_hand.py')
+        self.equation(root, 'firm.price', '(1 + markup) * wage / productivity + 0.01')
+        return root
+
+    def aside(self, root):
+        return generate.outdated_tests(root, spec.Spec(spec.load(root)))
+
+    def test_set_aside_and_calculated_again(self):
+        root = self.changed_model()
+        self.assertEqual(self.aside(root), [self.PRICE])
+        self.assertEqual(self.stage(root, 'generate_code'), 'done', self.details(root, 'generate_code'))
+        self.assertEqual([(f['severity'], f['technical']) for f in Toolbox(root).run_tests()['findings']
+                          if f['code'] == 'UN-07'], [('warning', self.PRICE)])
+        small.allow_run(root)
+        before = len(self.jobs(root))
+        self.assertEqual(self.stage(root, 'verify'), 'done', self.details(root, 'verify'))
+        first = self.jobs(root)[before]
+        self.assertEqual((first['role'], first['items']), ('verifier', [self.PRICE]))
+        self.assertIn('0.635)', (root / 'tests/test_hand.py').read_text())
+        self.assertEqual(self.aside(root), [])
+
+    def test_a_model_verified_with_an_earlier_version(self):
+        root = self.model()
+        (root / 'tests/test_hand.py').write_text(self.TEST)
+        generate.save_manifest(root, spec.Spec(spec.load(root)), only='tests/test_hand.py')
+        manifest = read_json(root / generate.MANIFEST)
+        for u in next(f for f in manifest['files'] if f['path'] == 'tests/test_hand.py')['units']:
+            u.update(depends_on={}, spec_items=[])
+        write_json(root / generate.MANIFEST, manifest)
+        self.equation(root, 'firm.price', '(1 + markup) * wage / productivity + 0.01')
+        self.assertEqual(self.aside(root), [self.PRICE])
+
+    def test_a_phase_uses_its_equations(self):
+        root = self.model()
+        node = generate.units('def test_it():\n    """Phase: firm_plans. Prices."""\n')['test_it']
+        old = generate.used_items(spec.Spec(spec.load(root)), 'tests/test_a.py', 'test_it', node)
+        self.equation(root, 'firm.price', '(1 + markup) * wage / productivity + 0.01')
+        new = generate.used_items(spec.Spec(spec.load(root)), 'tests/test_a.py', 'test_it', node)
+        self.assertEqual((list(old), list(new)), (['firm_plans'], ['firm_plans']))
+        self.assertNotEqual(old, new)
+
+    def test_a_test_of_the_user_still_counts(self):
+        root = self.changed_model(edit=('0.625)', '0.625, 7)'))
+        self.assertEqual(self.aside(root), [])
+        self.assertNotEqual(self.stage(root, 'generate_code'), 'done')
 
 
 class EditCase(Case):

@@ -140,8 +140,16 @@ def _values(spec):
              if e['kind'] == 'steady_state']]
 
 
+def _to_work_in(root, data):
+    """Questions with an answer of the user that is not worked into the specification yet."""
+    applied = _progress(root)['applied']
+    return [i['id'] for i in data['issues'] if i['status'] == 'decided' and i['id'] not in applied]
+
+
 def _current(root, stage, entry):
     """Does a finished stage still belong to its inputs?"""
+    if stage == 'check' and _to_work_in(root, read_json(Path(root) / SPEC) or {'issues': []}):
+        return False
     known = entry.get('inputs_hash')
     if known == inputs(root, stage):
         return True
@@ -825,10 +833,7 @@ def _formalize(context):
 
 def _check(context):
     root = context.root
-    progress = _progress(root)
-    issues = specification.load(root)['issues']
-    decided = [i['id'] for i in issues if i['status'] == 'decided'
-               and i['id'] not in progress['applied']]
+    decided = _to_work_in(root, specification.load(root))
     if decided:
         def check():
             return [f for f in specification.check(specification.load(root))
@@ -845,9 +850,11 @@ def _check(context):
     if changed:
         task = ('The specification was checked before. Check only the items of this job, which are new or '
                 'changed, and what depends on them. Write a question for each error')
-    handover = context.job('review', 'model-reviewer', task, changed, findings)
-    if handover['result'] == 'failed':
-        raise JobFailed(handover['summary'])
+    # answers that keep the specification as it was checked need no second review
+    if changed or findings or not decided or not (root / CHECKED).is_file():
+        handover = context.job('review', 'model-reviewer', task, changed, findings)
+        if handover['result'] == 'failed':
+            raise JobFailed(handover['summary'])
     data = specification.load(root)
     write_json(root / CHECKED, data)
     problems = blocking(specification.check(data))
@@ -856,7 +863,10 @@ def _check(context):
         raise Pause(('One question' if len(still_open) == 1 else f'{len(still_open)} questions')
                     + ' must be answered' if still_open else
                     'The automatic checks found errors', problems)
-    return 'No open question', [f for f in specification.check(data) if f['severity'] != 'blocking']
+    optional = sum(i['status'] == 'open' for i in data['issues'])
+    return ('No open question' if not optional else
+            f'No question must be answered. Still open: {optional}; without an answer the '
+            'specification stays as it is'), [f for f in specification.check(data) if f['severity'] != 'blocking']
 
 
 def changed_since_check(root, data):
@@ -884,6 +894,9 @@ def approve(root, person, seen_hash):
         raise ProjectError('NOT_READY', problem)
     if lock_of(root):
         raise ProjectError('BUSY', 'Wait until the current work has ended')
+    last = read_json(Path(root) / specification.APPROVED_COPY)
+    if last:
+        generate.describe_old_tests(root, Spec(last))
     specification.approve(root, person, seen_hash)
     return run_stage(root, 'approve')
 
@@ -1055,6 +1068,15 @@ def _verify(context):
         if about:
             raise Pause('A function that you wrote or changed does not agree with its equation. Correct '
                         'the function, or change the equation in the specification', about)
+    outdated = generate.outdated_tests(root, spec)
+    if key == 'tests' or outdated and key is None:
+        handover = context.job('tests', 'verifier', 'These tests describe an equation or a phase that '
+                               'has changed since they were written. Calculate their values again from '
+                               'the present specification, and correct the tests', outdated)
+        if handover['result'] == 'failed':
+            raise JobFailed(handover['summary'])
+        # what the verifier looked at and left as it is fits the present specification
+        generate.record_use(root, spec, set(generate.outdated_tests(root, spec)))
     if key != 'read':
         findings = [] if key == 'repair' else check()
         stop_for_own(findings)
