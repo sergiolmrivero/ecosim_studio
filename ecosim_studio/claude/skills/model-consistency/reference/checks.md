@@ -1,23 +1,23 @@
 # Consistency checks
 
-*Automatic* checks are done by `validate_spec`; look at their findings and add evidence. *Reading* checks need your judgment.
+*Automatic* checks are done by `validate_spec`; look at their findings and add evidence. The program does nothing for a check, or a part of it, that is marked *reading*. *Reading* checks need your judgment.
 
 | Code | Check | Kind | Method and example |
 |---|---|---|---|
 | CS-01 | Symbol used but not defined | Automatic | A demand equation uses desired investment, which no equation determines. Also check limits of sums |
-| CS-02 | Defined but never used | Automatic | A market average rate is defined, but the rate rule uses the bank's own last rate: probably one of them is wrong |
+| CS-02 | Defined but never used | Automatic for parameters; reading for variables | A market average rate is defined, but the rate rule uses the bank's own last rate: probably one of them is wrong |
 | CS-03 | Defined by itself | Automatic | `P = P(x)` in the same period: a function is announced but not given |
 | CS-04 | One symbol for several quantities, or several for one | Reading | `k` as firm, capital stock and last index of a sum. Compare meaning and unit at each use. Store harmless variants as `aliases` |
 | CS-05 | Conditions of cases overlap, can never hold, or leave a gap | Automatic | Two cases both require `u > 2`; or a combination of values has no case |
-| CS-06 | Direction of effect | Automatic, then reading | Change one input upwards. Does the output move as the text or economic sense says? Labor demand should rise with planned output |
+| CS-06 | Direction of effect | Reading | Change one input upwards. Does the output move as the text or economic sense says? Labor demand should rise with planned output |
 | CS-07 | Units | Automatic | `1 - age` subtracts periods from a pure number; an amount of bonds without price is not money |
-| CS-08 | One concept, two equations | Automatic for markups and identities, then reading | The pricing rule uses `1 + markup`, the steady state `1 - markup`. Compare each steady-state equation with its dynamic form |
+| CS-08 | One concept, two equations | Automatic if two equations determine one variable; otherwise reading | The pricing rule uses `1 + markup`, the steady state `1 - markup`. Compare each steady-state equation with its dynamic form |
 | CS-09 | Time index | Reading | Stocks at the start or end of the period; expected values; interest on last period's deposits with last period's rate |
 | CS-10 | Length of a period | Reading | List all durations, rates and histories. Do they fit one unit? Loans of 20 periods and weekly steps do not |
 | CS-11 | Contradictory order of events | Reading | Compare every list, table, figure and paragraph that gives an order |
 | CS-12 | Used before it is determined | Automatic | A price needed in phase 3 is set in phase 5, without a lag |
-| CS-13 | Payment incomplete, or budget differs from payments | Automatic | Add all payments of a sector and compare with its budget equation. Public wages must be an expense |
-| CS-14 | Stock does not follow from flows | Automatic | New stock = old stock + inflow − outflow + revaluation. Repayment is not the outstanding balance |
+| CS-13 | Payment incomplete, or budget differs from payments | Automatic for each payment; reading for the budget | Add all payments of a sector and compare with its budget equation. Public wages must be an expense |
+| CS-14 | Stock does not follow from flows | Reading | New stock = old stock + inflow − outflow + revaluation. Repayment is not the outstanding balance |
 | CS-15 | Endogenous variable without rule | Automatic | Also: number of equations and unknowns differ |
 | CS-16 | Parameter without value, distribution without parameters | Automatic | "Normal" without mean and standard deviation |
 | CS-17 | Tables contradict each other | Automatic | One variable listed as exogenous and endogenous, or twice, or for the wrong agent |

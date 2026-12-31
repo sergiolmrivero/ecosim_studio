@@ -23,7 +23,7 @@ If the job names an execution, begin with step 6 and use only this execution.
 5. `check_accounting`. Do not interpret results with an accounting gap.
 6. Remove the first periods if the model moves away from its initial values. State how many.
 7. `query_results`: mean over runs, with the range from the 10th to the 90th percentile. Compare scenarios run by run: runs with the same number use the same random numbers. The user sees the same comparison on the Dashboard under "Compare all scenarios".
-8. For stylized facts use logarithms and the Hodrick–Prescott filter, for each run separately, then average.
+8. For stylized facts call `stylized_facts`. It needs at least 100 periods after the burn-in, and `indicators` in the specification that say which variables are output, consumption, investment and so on. If they are missing, propose them to the user.
 9. Write the report.
 
 ## Interpreting

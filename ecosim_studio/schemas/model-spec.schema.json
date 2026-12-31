@@ -50,6 +50,19 @@
           "role": {"type": "string"},
           "sector": {"type": "string", "description": "Column of the balance sheet"},
         "if_net_worth_negative": {"type": "string", "minLength": 3, "description": "Rule of the model for an economic agent whose net worth turns negative, in words. Without it, EC-04 stops the verification"},
+          "bankruptcy": {"type": "object", "required": ["when", "claims", "write_off"], "additionalProperties": false, "description": "Rule that the program carries out in a phase of kind accounting (decision 027)",
+            "properties": {
+              "when": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"enum": ["payment_missed", "negative_net_worth"]}},
+              "claims": {"$ref": "common.schema.json#/$defs/name"},
+              "write_off": {"$ref": "common.schema.json#/$defs/name"},
+              "owners": {"type": "array", "minItems": 1, "items": {"$ref": "common.schema.json#/$defs/name"}, "description": "Agents who buy the collateral, in proportion to their net worth"},
+              "collateral": {"type": "object", "required": ["instrument", "recovery"], "additionalProperties": false, "properties": {"instrument": {"$ref": "common.schema.json#/$defs/name"}, "recovery": {"$ref": "common.schema.json#/$defs/qualified_name"}}, "description": "Real asset sold to the owners for the share recovery of its value. It stays in the firm"},
+              "rescue": {"$ref": "common.schema.json#/$defs/name"},
+              "repayment": {"$ref": "common.schema.json#/$defs/name"},
+              "capital_ratio": {"type": "object", "required": ["ratio", "assets"], "additionalProperties": false, "properties": {"ratio": {"$ref": "common.schema.json#/$defs/qualified_name"}, "assets": {"$ref": "common.schema.json#/$defs/name"}}, "description": "For a bank: its deposits are cut until net worth is this share of these assets"}
+            },
+            "oneOf": [{"required": ["capital_ratio"], "not": {"required": ["collateral"]}}, {"not": {"required": ["capital_ratio"]}}],
+            "dependentRequired": {"collateral": ["owners", "rescue", "repayment"]}},
           "population": {"type": "object", "required": ["value"], "additionalProperties": false,
             "properties": {"value": {"type": "integer", "minimum": 1}, "symbol": {"type": "string"}, "provenance": {"$ref": "common.schema.json#/$defs/provenance"}}},
           "provenance": {"$ref": "common.schema.json#/$defs/provenance"}
@@ -68,6 +81,7 @@
           "kind": {"enum": ["financial", "real"], "description": "A financial row sums to zero; a real row sums to the real assets"},
           "holders": {"type": "array", "items": {"$ref": "common.schema.json#/$defs/name"}},
           "issuers": {"type": "array", "items": {"$ref": "common.schema.json#/$defs/name"}},
+          "contract": {"type": "object", "required": ["duration"], "additionalProperties": false, "properties": {"duration": {"$ref": "common.schema.json#/$defs/qualified_name"}}, "description": "The instrument is a list of contracts, such as loans, with lender, borrower, rate and this duration in periods"},
           "valuation": {"type": "string", "description": "How a real asset is valued, e.g. current unit cost"}
         },
         "allOf": [{"if": {"properties": {"kind": {"const": "financial"}}}, "then": {"required": ["holders", "issuers"]}, "else": {"required": ["holders", "valuation"]}}]
@@ -89,6 +103,15 @@
           "provenance": {"$ref": "common.schema.json#/$defs/provenance"}
         }
       }
+    },
+    "indicators": {
+      "type": "array", "description": "Macroeconomic series for the stylized facts, made from observed variables",
+      "items": {"type": "object", "required": ["id", "variables"], "additionalProperties": false, "properties": {
+        "id": {"enum": ["output", "consumption", "investment", "unemployment", "inflation", "markup", "inventories", "inventories_to_sales", "bank_leverage", "firm_size", "firm_investment"]},
+        "variables": {"type": "array", "minItems": 1, "items": {"$ref": "common.schema.json#/$defs/qualified_name"}, "description": "Added up over these variables. For firm_size and firm_investment the values of single firms are used"},
+        "statistic": {"enum": ["sum", "mean"], "default": "sum", "description": "Over the economic agents of a type"},
+        "divided_by": {"type": "array", "minItems": 1, "items": {"$ref": "common.schema.json#/$defs/qualified_name"}},
+        "growth": {"type": "boolean", "description": "true: the rate of growth of the series, e.g. inflation from a price"}}}
     },
     "scenarios": {
       "type": "array", "minItems": 1,
@@ -246,9 +269,10 @@
       "type": "object", "required": ["id", "label", "payer", "receiver", "amount", "instrument", "flow_row", "effects", "provenance"], "additionalProperties": false,
       "properties": {
         "id": {"$ref": "common.schema.json#/$defs/name"}, "label": {"type": "string"},
+        "kind": {"enum": ["payment", "credit", "write_off"], "default": "payment", "description": "credit: a new loan (payer is the lender) or the repayment of principal (payer is the borrower). write_off: a claim is cancelled; payer is who loses it, receiver who is released"},
         "payer": {"type": "array", "minItems": 1, "items": {"$ref": "common.schema.json#/$defs/name"}},
         "receiver": {"type": "array", "minItems": 1, "items": {"$ref": "common.schema.json#/$defs/name"}},
-        "amount": {"type": "string", "description": "Equation id or variable id; 'price * quantity' for a payment made by each trade of a market"},
+        "amount": {"type": "string", "description": "Equation id or variable id; 'price * quantity' for a payment made by each trade of a market, 'quantity' for a loan granted in a credit market, 'bankruptcy' for an amount that follows from a bankruptcy rule"},
         "instrument": {"$ref": "common.schema.json#/$defs/name", "description": "Means of payment"},
         "flow_row": {"$ref": "common.schema.json#/$defs/name", "description": "Row of the transaction flow matrix"},
         "payer_account": {"enum": ["current", "capital"]}, "receiver_account": {"enum": ["current", "capital"]},

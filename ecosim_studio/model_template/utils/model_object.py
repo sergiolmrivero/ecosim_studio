@@ -20,6 +20,14 @@ class ModelObject:
         for name, values in self._past.items():
             values.appendleft(getattr(self, name))
 
+    def remember(self, name, values):
+        """Past values of an own variable when a run starts, the latest first.
+
+        For a start in which prices have been growing; without it, the past is
+        as the first value.
+        """
+        self._past[name] = deque(values, maxlen=self._past[name].maxlen)
+
     @property
     def economy(self):
         """Values common to the economy, e.g. ``self.economy.wage``."""

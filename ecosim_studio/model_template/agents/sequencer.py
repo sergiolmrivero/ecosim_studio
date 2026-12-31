@@ -48,7 +48,7 @@ class PeriodSequencer(EventAgent):
             market = self.simulation.spaces[model_data.MARKETS[phase['actors'][0]]['space']]
             market.run_phase(phase['id'])
         else:
-            getattr(self.simulation.spaces['National_Accounts'], phase['id'])()
+            self.simulation.spaces['National_Accounts'].run_phase(phase['id'])
 
     def end_period(self, period):
         for part in [*self.simulation.spaces.values(), *self._agents()]:

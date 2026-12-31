@@ -17,8 +17,9 @@ Principle: every payment has a payer and a receiver, and changes an asset and a 
 1. Compare each transaction with its pattern in [transactions.md](reference/transactions.md).
 2. For each financial instrument, the change of assets must equal the change of liabilities.
 3. Build the flow matrix with symbols: one row per flow, one column per sector and account. Each row must sum to zero.
-4. Add each column: income minus expenses minus change of stocks must be zero. Compare it with the budget equation of the sector.
-5. Each gap becomes an issue: "Who receives ...?", "What finances ...?".
+4. A loan, its repayment and the loss of a claim are not payments: `kind` is `credit` or `write_off`, and they have no row among the payments. Interest is a payment.
+5. Add each column: income minus expenses minus change of stocks must be zero. Compare it with the budget equation of the sector.
+6. Each gap becomes an issue: "Who receives ...?", "What finances ...?".
 
 ## Procedure B: understand the accounting of the model
 

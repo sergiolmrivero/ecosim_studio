@@ -28,9 +28,9 @@ def _parser():
             p.add_argument('project', help='folder or name of the project')
         return p
     p = commands.add_parser('check', help='run checks; exit code 1 if something is blocking')
-    p.add_argument('what', choices=['spec', 'config', 'code', 'tests', 'accounting', 'document'])
+    p.add_argument('what', choices=['spec', 'config', 'code', 'tests', 'accounting', 'facts', 'document'])
     p.add_argument('project')
-    p.add_argument('--execution', help='for accounting; default: the last one')
+    p.add_argument('--execution', help='for accounting and facts; default: the last one')
     p.add_argument('--json', action='store_true')
     p.add_argument('--technical', action='store_true')
     p = add('run', 'run a scenario and wait')
@@ -101,14 +101,17 @@ def _check(root, args):
         result = {'ok': not any(f['severity'] == 'blocking' for f in findings), 'findings': findings}
     else:
         box = Toolbox(root)
-        if args.what == 'accounting':
+        if args.what in ('accounting', 'facts'):
             execution = args.execution
             if not execution:
                 done = [e['id'] for e in box.executions.list(box.project.name) if e['state'] == 'done']
                 if not done:
                     raise ProjectError('UNKNOWN_EXECUTION', 'There is no finished run yet')
                 execution = done[0]
-            result = box.check_accounting(execution)
+            result = box.check_accounting(execution) if args.what == 'accounting' else \
+                box.stylized_facts(execution)
+            for f in result.get('facts', []) if not args.json else []:
+                print(f'{f["code"]}  {f["verdict"]}: {f["fact"]}: {f["result"]} (target: {f["target"]})')
         else:
             result = getattr(box, {'spec': 'validate_spec', 'config': 'validate_config',
                                    'code': 'validate_code', 'tests': 'run_tests'}[args.what])()

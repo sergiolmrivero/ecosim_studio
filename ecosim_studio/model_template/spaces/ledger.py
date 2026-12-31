@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 
 from utils import model_data
+from utils.vintages import vintages
 
 
 @dataclass(frozen=True)
@@ -9,6 +10,25 @@ class Payment:
     """Answer of the ledger: what was paid, and 'paid', 'partly_paid' or 'unpaid'."""
     amount: float
     status: str
+
+
+@dataclass(eq=False)
+class Contract:
+    """A loan. ``outstanding`` is what is still owed; ``instalment`` what is due in a period."""
+    instrument: str
+    lender: object
+    borrower: object
+    original: float
+    outstanding: float
+    rate: float
+    duration: int
+    age: int = 0
+
+    @property
+    def instalment(self):
+        """Equal parts over the duration; after the last period, all that is left."""
+        left = self.outstanding
+        return left if self.age >= self.duration else min(self.original / self.duration, left)
 
 
 ROUNDING = 1e-9  # as in utils/rounding.py
@@ -23,6 +43,8 @@ class Ledger:
 
     def __init__(self, simulation=None):
         self.simulation = simulation
+        self._contracts = []
+        self.missed = set()  # names of agents with a missed payment that no rule has settled yet
         self.start_period()
 
     def start_period(self):
@@ -30,6 +52,9 @@ class Ledger:
         self.unpaid = {}    # transaction -> [number, first payer, amount missing]
         self.flows = {}     # (sector, account, flow row) -> amount
         self.changes = {}   # (agent name, instrument, side) -> change of the stock
+        self.revalued = {}  # (agent name, instrument, side) -> part of it without a payment
+        for contract in self._contracts:
+            contract.age += 1
 
     # stocks -------------------------------------------------------------
 
@@ -49,13 +74,26 @@ class Ledger:
 
     def settle(self, transaction, payer, receiver, amount):
         """Pay ``amount``. All effects of the transaction are applied, or none."""
+        self._rule(transaction, 'payment')
+        return self.apply(transaction, payer, receiver, amount)
+
+    @staticmethod
+    def _rule(transaction, kind=None):
         rule = model_data.TRANSACTIONS.get(transaction)
         if rule is None:
             raise LedgerError(f'Unknown transaction: {transaction}')
+        if kind and rule['kind'] != kind:
+            use = {'payment': 'settle', 'credit': 'lend or repay', 'write_off': 'write_off'}
+            raise LedgerError(f'{rule["label"]}: use {use[rule["kind"]]}')
+        return rule
+
+    def apply(self, transaction, payer, receiver, amount):
+        """Used by settle, lend, repay and write_off, which know the kind of transaction."""
+        rule = self._rule(transaction)
         if amount is None or not amount >= 0 or amount == float('inf'):
             raise LedgerError(f'{rule["label"]}: the amount {amount} is not valid')
         asked = amount
-        if rule['shortage'] != 'overdraft':
+        if rule['shortage'] != 'overdraft' and rule['kind'] != 'write_off':
             funds = self.funds(payer, transaction)
             if funds < amount <= funds + ROUNDING * max(1, amount):
                 asked = amount = funds  # only the last digits are missing: paid in full
@@ -74,20 +112,88 @@ class Ledger:
                 setattr(agent, name, getattr(agent, name) + change)
                 key = (agent.name, effect['instrument'], effect['side'])
                 self.changes[key] = self.changes.get(key, 0) + change
+                if rule['kind'] == 'write_off':
+                    self.revalued[key] = self.revalued.get(key, 0) + change
             self._record(transaction, rule, payer, receiver, amount, effects)
         if amount < asked:
             entry = self.unpaid.setdefault(transaction, [0, payer.name, 0.0])
             entry[0] += 1
             entry[2] += asked - amount
+            if rule['shortage'] == 'default':
+                self.missed.add(payer.name)
         status = 'paid' if amount == asked else 'partly_paid' if amount > 0 else 'unpaid'
         return Payment(amount, status)
 
+    # loans ----------------------------------------------------------------
+
+    def contracts(self, instrument, borrower=None, lender=None):
+        """Loans that are not repaid yet, the oldest first."""
+        return [c for c in self._contracts if c.instrument == instrument
+                and borrower in (None, c.borrower) and lender in (None, c.lender)]
+
+    def lend(self, transaction, lender, borrower, amount, rate):
+        """A new loan: the borrower receives the amount. Returns the contract, or None."""
+        rule = self._rule(transaction, 'credit')
+        paid = self.apply(transaction, lender, borrower, amount)
+        if paid.amount <= 0:
+            return None
+        instrument = next(e['instrument'] for e in rule['effects']
+                          if e['party'] == 'receiver' and e['side'] == 'liability')
+        contract = Contract(instrument, lender, borrower, paid.amount, paid.amount, rate,
+                            self._duration(instrument))
+        self._contracts.append(contract)
+        return contract
+
+    def repay(self, transaction, contract, amount=None):
+        """Repay a part of a loan; without ``amount``, what is due in this period."""
+        self._rule(transaction, 'credit')
+        amount = contract.instalment if amount is None else amount
+        if amount > contract.outstanding * (1 + ROUNDING):
+            raise LedgerError('More would be repaid than is owed')
+        paid = self.apply(transaction, contract.borrower, contract.lender,
+                          min(amount, contract.outstanding))
+        self._reduce(contract, paid.amount)
+        return paid
+
+    def write_off(self, transaction, loser, debtor, amount):
+        """Cancel a claim, such as a deposit, without a payment."""
+        self._rule(transaction, 'write_off')
+        return self.apply(transaction, loser, debtor, amount)
+
+    def write_off_contract(self, transaction, contract):
+        """Cancel all that is still owed; the lender bears the loss."""
+        lost = self.write_off(transaction, contract.lender, contract.borrower, contract.outstanding)
+        self._reduce(contract, lost.amount)
+        return lost
+
+    def _reduce(self, contract, amount):
+        contract.outstanding -= amount
+        if contract.outstanding <= 0:
+            self._contracts.remove(contract)
+
+    def open_loans(self, instrument, lender, borrower, total, rate, growth=0.0):
+        """Loans of past periods, when a run starts. They must add up to the initial stock."""
+        duration = self._duration(instrument)
+        for age, original, left in reversed(vintages(total, duration, growth)):
+            if left > 0:  # the next instalment is due in the first period
+                self._contracts.append(Contract(instrument, lender, borrower, original, left, rate,
+                                                duration, age + 1))
+
+    def _duration(self, instrument):
+        variable = model_data.INSTRUMENTS[instrument]['duration']
+        if variable is None:
+            raise LedgerError(f'{instrument} has no contracts')
+        return int(getattr(self.simulation.active_scenario, variable.split('.')[1]))
+
     def _record(self, transaction, rule, payer, receiver, amount, effects):
         self.records.append((transaction, payer.name, receiver.name, amount))
+        if rule['kind'] != 'payment':
+            return  # a loan is no income, and a loss is no payment
         for party, agent in (('payer', payer), ('receiver', receiver)):
-            # the flow of a party is the change of its means of payment
-            change = sum(c for a, _, e, c in effects if e['party'] == party
-                         and e['instrument'] == rule['instrument'] and e['side'] == 'asset')
+            # the flow of a party is the change of all it owns and owes. For a bank these are
+            # its reserves and the deposits of its customers
+            change = sum(c if e['side'] == 'asset' else -c for a, _, e, c in effects if a is agent
+                         and model_data.INSTRUMENTS[e['instrument']]['kind'] == 'financial')
             key = (model_data.SECTORS[agent.type], rule[f'{party}_account'], rule['flow_row'])
             self.flows[key] = self.flows.get(key, 0) + change
 

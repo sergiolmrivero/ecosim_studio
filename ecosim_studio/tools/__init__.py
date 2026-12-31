@@ -17,7 +17,7 @@ from ..calibration import sweep as sweeps
 from .. import calibration, generate, spec as specification, validation
 from ..checks import runs as run_checks
 from ..project import (ProjectError, approved, blocking, digest, finding, is_spec_project,
-                       read_json)
+                       read_json, write_json)
 from ..projects import Project, StudioError
 from ..results import APP_DIR, Executions, clean_environment
 from ..spec import Spec
@@ -312,6 +312,15 @@ class Toolbox:
         return answer(findings, residuals=residuals[:LIMIT], table_paths={
             k: [os.path.relpath(p, self.root) for p in v] for k, v in list(tables.items())[:LIMIT]})
 
+    def stylized_facts(self, execution, scenario=None, burn_in=None):
+        """Compare a finished run with the stylized facts of the business cycle."""
+        from ..checks import empirical
+        result = empirical.facts(self._finished(execution), self.spec(), scenario, burn_in)
+        path = f'results/verification/facts_{execution}_{result["scenario"]}.json'
+        result = {'execution': execution, **result}
+        write_json(self.root / path, result)
+        return answer(empirical.findings(result), path=path, **result)
+
     def run_calibration(self, request):
         """Run a calibration request that the user has approved."""
         path, data = calibration.request_path(self.root, request)
@@ -409,6 +418,8 @@ TOOLS = {
         runs={'type': 'array', 'items': {'type': 'integer', 'minimum': 0}}),
     'check_accounting': _schema(['execution'], execution=EXECUTION,
                                 period={'type': 'integer', 'minimum': 0}),
+    'stylized_facts': _schema(['execution'], execution=EXECUTION, scenario=TEXT,
+                              burn_in={'type': 'integer', 'minimum': 0}),
     'run_calibration': _schema(['request'], request=TEXT),
     'sweep_results': _schema(['execution'], execution=EXECUTION),
 }
