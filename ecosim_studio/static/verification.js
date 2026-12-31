@@ -69,15 +69,74 @@
       h('span', { class: gaps.length ? 'warn-inline' : 'muted small', text: gaps.length ? say`⚠ ${gaps.length} gaps in the accounts` : say('Every payment has a payer and a receiver; no gaps') })),
     h('div', { class: 'sfc-tables' }, Object.keys(TABLES).map((n) => t.tables.find((x) => x.name === n)).filter(Boolean).map(draw)));
   }
+  // comparison with the stylized facts of the business cycle --------------------------
+  const VERDICTS = { agrees: ['passed', say('✓ agrees')], 'does not agree': ['warning', say('! does not agree')],
+    'too few data': ['not_run', say('– too few data')], 'not defined': ['not_run', say('– not defined')] };
+  function factsTable(result) {
+    const count = result.facts.filter((f) => f.verdict === 'agrees').length;
+    return h('div', { class: 'facts' },
+      h('p', { text: say`${count} of ${result.facts.length} facts agree. Scenario: ${result.scenario}; runs: ${result.runs}; periods used: ${result.periods}, after the first ${result.burn_in}.` }),
+      h('div', { class: 'table-wrap' }, h('table', { class: 'data' },
+        h('thead', {}, h('tr', {}, [say('Stylized fact'), say('Expected'), say('In the model'), say('Result')].map((t) => h('th', { scope: 'col', text: t })))),
+        h('tbody', {}, result.facts.map((f) => h('tr', {}, h('th', { scope: 'row', text: window.I18n.server(f.fact), title: f.code }), h('td', { text: window.I18n.server(f.target) }),
+          h('td', { text: window.I18n.server(f.result) }), h('td', { class: `result-${VERDICTS[f.verdict][0]}`, text: VERDICTS[f.verdict][1] })))))));
+  }
+  function factsCard() {
+    const title = say('Comparison with the stylized facts of the business cycle');
+    if (!T.facts) {
+      const project = T.project;
+      T.facts = { loading: true };
+      api('GET', projectUrl('/verification/facts')).then((r) => { if (T.project === project) { T.facts = r; render(); } })
+        .catch((e) => { if (T.project === project) { T.facts = { error: e.message }; render(); } });
+    }
+    const t = T.facts;
+    if (t.loading || t.error) return card(title, h('p', { class: 'muted', text: t.error || say('Reading…') }));
+    if (!t.defined) return card(title, h('p', { class: 'muted', text: say('The specification does not say which variables are output, consumption, investment and so on (its "indicators"), so nothing can be compared.') }));
+    const listed = t.scenarios.map((s) => s.id);
+    const known = (r) => Object.keys(r.periods).filter((id) => listed.includes(id));
+    const longEnough = (r) => known(r).some((id) => r.periods[id] - t.scenarios[listed.indexOf(id)].burn_in >= t.needed);
+    if (!t.runs.some((r) => known(r).length)) return card(title, h('p', { class: 'muted', text: say('There is no finished run yet.') }));
+    if (!t.runs.some((r) => r.execution === V.factsRun)) {
+      const last = t.results[t.results.length - 1];
+      V.factsRun = last ? last.execution : (t.runs.find(longEnough) || t.runs.find((r) => known(r).length)).execution;
+      V.factsScenario = last ? last.scenario : null;
+      V.factsSkip = last ? last.burn_in : 0;
+    }
+    const run = t.runs.find((r) => r.execution === V.factsRun);
+    const choose = (id) => { V.factsScenario = id; V.factsSkip = t.scenarios[listed.indexOf(id)].burn_in; };
+    if (!known(run).includes(V.factsScenario)) choose(known(run)[0]);
+    const result = t.results.find((r) => r.execution === V.factsRun && r.scenario === V.factsScenario);
+    const compare = async () => {
+      V.comparing = true;
+      render();
+      try {
+        const skip = Number(V.factsSkip);
+        const made = await post('/verification/facts', { execution: run.execution, scenario: V.factsScenario, burn_in: skip });
+        t.results = t.results.filter((r) => r !== result).concat(made);
+      } catch (e) { fail(e); }
+      V.comparing = false;
+      render();
+    };
+    const few = run.periods[V.factsScenario] - Number(V.factsSkip) < t.needed;
+    return card(title, h('p', { class: 'muted small', text: say('Fluctuations around the trend in a long run, compared with those of real economies as Caiani et al. (2016) describe them. A fact that does not agree is no error in the program: it tells what the model does not explain.') }),
+      h('div', { class: 'spec-row' },
+        h('label', {}, say('Run '), window.Studio.select(t.runs.filter((r) => known(r).length).map((r) => [r.execution, say`${r.execution} (${Math.max(...Object.values(r.periods))} periods)`]), V.factsRun, (v) => { V.factsRun = v; render(); })),
+        h('label', {}, say('Scenario '), window.Studio.select(known(run).map((id) => [id, t.scenarios[listed.indexOf(id)].name]), V.factsScenario, (v) => { choose(v); render(); })),
+        h('label', {}, say('First periods left out '), h('input', { type: 'number', min: 0, step: 1, value: V.factsSkip, on: { change: (e) => { V.factsSkip = e.target.value; render(); } } })),
+        button(V.comparing ? say('Calculating…') : say('Compare'), compare, 'primary', { disabled: !!V.comparing || few })),
+      few ? h('p', { class: 'warn-inline', text: say`At least ${t.needed} periods are needed after the first ones. Start a longer run in the tab Execution.` }) : null,
+      result ? factsTable(result) : null);
+  }
   TABS.verification = () => {
     if (!T.report) return [card(say('Verification'), h('p', { text: say('The model has not been verified yet. The checks follow after the calibration.') }))];
     if (T.reportOf !== T.report.execution) Object.assign(T, { reportOf: T.report.execution, tables: null });
+    if (V.loaded !== T.loaded) { V.loaded = T.loaded; T.facts = null; }
     const failed = T.report.groups.some((g) => g.result === 'failed');
     const ready = !T.flow.job && T.flow.next === 'verify' && (!T.flow.claude_problem || T.flow.asks_key);
     return [card(T.report.current ? say('Result of the checks') : say('Result of the last checks (out of date: something has changed since)'), T.report.groups.map(groupRow),
       failed ? h('div', { class: 'spec-row' }, button(say('Let Claude correct'), () => start('verify', true), 'primary', { disabled: !ready }), button(say('Open the code'), () => window.Studio.switchTab('code'), 'ghost'),
         button(say('Change the specification'), () => window.Studio.switchTab('spec'), 'ghost'),
-        h('span', { class: 'muted small', text: say('Claude never changes a function that you have edited.') })) : null), tablesCard()];
+        h('span', { class: 'muted small', text: say('Claude never changes a function that you have edited.') })) : null), factsCard(), tablesCard()];
   };
 
   // code ---------------------------------------------------------------------------

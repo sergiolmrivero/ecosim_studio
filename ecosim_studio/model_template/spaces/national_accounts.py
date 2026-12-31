@@ -9,6 +9,7 @@ from pathlib import Path
 
 from ABMEcoSim import Space
 
+from spaces.bankruptcy import Bankruptcies
 from spaces.ledger import Ledger
 from utils import model_data
 from utils.model_object import ModelObject
@@ -21,6 +22,7 @@ class NationalAccounts(ModelObject, Space):
     def start_run(self):
         super().start_run()
         self.ledger_book = Ledger(self.simulation)
+        self.bankruptcies = Bankruptcies(self)
         self._stocks = self._read_stocks()
         self._folder = None
         self._gaps = []
@@ -31,6 +33,37 @@ class NationalAccounts(ModelObject, Space):
     @property
     def ledger(self):
         return self.ledger_book
+
+    def run_phase(self, phase):
+        """An event of the kind 'accounting': bankruptcies of its actors."""
+        self.bankruptcies.run(next(p['actors'] for p in model_data.PHASES if p['id'] == phase))
+
+    # present values of one agent -------------------------------------------
+
+    def value_of(self, variable):
+        """Value of a variable of the economy, by its id."""
+        return getattr(self.economy, variable.split('.')[1])
+
+    def value(self, agent, instrument, side):
+        """Value of one account of an agent, now."""
+        name = model_data.STOCKS.get(agent.type, {}).get(f'{instrument}.{side}')
+        return 0.0 if name is None else self._valued(agent, instrument, getattr(agent, name))
+
+    def net_worth(self, agent):
+        """Assets minus liabilities of an agent, now."""
+        total = 0.0
+        for account in model_data.STOCKS.get(agent.type, {}):
+            instrument, side = account.split('.')
+            value = self.value(agent, instrument, side)
+            total += value if side == 'asset' else -value
+        return total
+
+    def _valued(self, agent, instrument, amount):
+        unit_value = model_data.INSTRUMENTS[instrument]['unit_value'].get(agent.type)
+        if unit_value:
+            owner, variable = unit_value
+            amount *= getattr(self.economy if owner == 'model' else agent, variable)
+        return amount
 
     # tables --------------------------------------------------------------
 
@@ -48,10 +81,7 @@ class NationalAccounts(ModelObject, Space):
         totals = {}
         for (name, instrument, side), value in stocks.items():
             agent = self.simulation.agents[name]
-            unit_value = model_data.INSTRUMENTS[instrument]['unit_value'].get(agent.type)
-            if unit_value:
-                owner, variable = unit_value
-                value *= getattr(self.economy if owner == 'model' else agent, variable)
+            value = self._valued(agent, instrument, value)
             key = (instrument, model_data.SECTORS[agent.type])
             totals[key] = totals.get(key, 0) + (value if side == 'asset' else -value)
         return totals
@@ -61,10 +91,7 @@ class NationalAccounts(ModelObject, Space):
         worth = {}
         for (name, instrument, side), value in self._stocks.items():
             agent = self.simulation.agents[name]
-            unit_value = model_data.INSTRUMENTS[instrument]['unit_value'].get(agent.type)
-            if unit_value:
-                owner, variable = unit_value
-                value *= getattr(self.economy if owner == 'model' else agent, variable)
+            value = self._valued(agent, instrument, value)
             worth[name] = worth.get(name, 0) + (value if side == 'asset' else -value)
         return worth
 
@@ -92,7 +119,7 @@ class NationalAccounts(ModelObject, Space):
         return table
 
     def flow_matrix(self, before, after):
-        """Rows: payments and changes of stocks. Receipts are positive.
+        """Rows: payments and changes of stocks, without losses. Receipts are positive.
 
         The changes come from the balance sheets and the payments from the
         ledger, so a payment that reaches only one side leaves a gap.
@@ -112,6 +139,8 @@ class NationalAccounts(ModelObject, Space):
                    for s, a in columns]
             table.append(['Carried to capital account', *row, sum(row)])
         old, new = self._sector_stocks(before), self._sector_stocks(after)
+        for key, amount in self._sector_stocks(book.revalued).items():  # losses are no flows
+            new[key] = new.get(key, 0) - amount
         for instrument, data in model_data.INSTRUMENTS.items():
             if data['kind'] != 'financial':
                 continue
@@ -140,7 +169,8 @@ class NationalAccounts(ModelObject, Space):
             'AC-05': [(f'{name}, {instrument}', value - before[name, instrument, side]
                        - self.ledger_book.changes.get((name, instrument, side), 0))
                       for (name, instrument, side), value in self._stocks.items()
-                      if model_data.INSTRUMENTS[instrument]['kind'] == 'financial'],
+                      if model_data.INSTRUMENTS[instrument]['kind'] == 'financial']
+            + self._contract_gaps(),
         }
         worst = 0.0
         for code, sums in checks.items():
@@ -159,7 +189,26 @@ class NationalAccounts(ModelObject, Space):
                                      *self._gaps])
             self._write('solvency.csv', [['period', 'kind', 'item', 'number', 'example', 'amount'],
                                          *self._trouble])
+            if model_data.BANKRUPTCY:
+                self._write('bankruptcies.csv', [['period', 'type', 'agent', 'reason', 'debt',
+                                                  'paid_by_owners', 'written_off'],
+                                                 *self.bankruptcies.records])
         self.ledger_book.start_period()
+
+    def _contract_gaps(self):
+        """The loans of each agent must add up to the amount in the balance sheet."""
+        sums = {}
+        for instrument, data in model_data.INSTRUMENTS.items():
+            if data['duration'] is None:
+                continue
+            for key in self._stocks:
+                if key[1] == instrument:
+                    sums[key] = 0.0
+            for contract in self.ledger_book.contracts(instrument):
+                for agent, side in ((contract.lender, 'asset'), (contract.borrower, 'liability')):
+                    sums[agent.name, instrument, side] += contract.outstanding
+        return [(f'{name}, {instrument}', self._stocks[name, instrument, side] - total)
+                for (name, instrument, side), total in sums.items()]
 
     def _explain(self, gap, limit):
         """Payments of this period with the amount of the gap."""

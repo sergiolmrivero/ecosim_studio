@@ -132,7 +132,10 @@ approval of that equation. The accounts of the model must close in every period 
   results are measured. You see the number of runs and the time before you start. The results are a chart
   and a table by value, and a CSV file with one row per run. If the program has solved the steady state of the
   model, it solves it again for each value.
-- **Limits of this version.** No credit contracts and no bankruptcy.
+- **Credit and bankruptcy.** Loans are contracts with a rate and a duration; firms and banks can fail, by the
+  rules that your model describes. Every loss is entered in the accounts of those who bear it.
+- **Stylized facts.** On the tab *Verification* a run of at least 100 periods (after the first ones) can be compared
+  with the business cycle of real economies: volatility, persistence, movement with output, sizes of firms.
 - **Generated code runs on your computer** in a separate process with limits of time and memory. This
   protects against mistakes, not against an attacker. For a document from an unknown source use a virtual
   machine.
@@ -212,6 +215,17 @@ too unless you uncheck that option. A project with a running execution cannot be
 | `--import DIR` / `--link DIR` | | imports a project (copy or in place) |
 | `--name` | folder name | name of the imported project |
 | `--open` | | opens the browser |
+
+### A complete example: the benchmark model
+
+The model of Caiani et al. (2016), with 8000 households, 120 firms, 10 banks, a government and a central bank, can be
+built as a project, from its LaTeX document to finished runs. This takes about 15 minutes:
+
+```bash
+python tests/benchmark.py workspace/projects/BenchmarkModel
+```
+
+Its document, specification and code were written by hand, not by Claude agents.
 
 ## Layout
 

@@ -10,7 +10,7 @@ from pathlib import Path
 from ecosim_studio import projects, workflow
 
 PACKAGE = Path(__file__).resolve().parent.parent / 'ecosim_studio'
-MODULES = ('access', 'claude_setup', 'calibration/__init__', 'calibration/steady_state', 'calibration/sweep', 'checks/__init__', 'checks/runs',
+MODULES = ('access', 'claude_setup', 'calibration/__init__', 'calibration/steady_state', 'calibration/sweep', 'checks/__init__', 'checks/empirical', 'checks/runs',
            'checks/unit', 'claude_worker', 'corrections', 'documents', 'expressions', 'generate', 'markdown', 'migrate', 'pdf', 'project', 'projects', 'results', 'revision', 'runner', 'server', 'spec', 'tools/__init__', 'trace',
            'validation', 'values', 'word', 'workflow', 'workflow_routes')
 # arguments of these calls are not for the user of the browser
@@ -50,6 +50,11 @@ def _short():
     known.update(dict.fromkeys(('{} starts', 'Finished', 'read', 'review', 'report', 'tests', 'formalize', 'apply', 'request', 'repair',
                                  'equations', 'agents', 'markets', 'Equations', 'Agents', 'Markets', *(
         path.stem.replace('-', ' ').capitalize() for path in (PACKAGE / 'claude/agents').glob('*.md'))), 'workflow'))
+    # names of the series in the table of stylized facts
+    series = [t for n in ('consumption', 'investment', 'unemployment', 'output') for t in (n, n.capitalize())]
+    known.update(dict.fromkeys((*series, 'Inflation', 'Markup', 'Changes of inventories', 'Inventories to sales',
+                                'Bank leverage', 'positive', 'negative', 'above 0.5', 'below 1 (paper 0.80)',
+                                'above 2 (paper 4.61)', 'above 2 (paper 8.22)'), 'checks/empirical'))
     return known | dict.fromkeys(('{} seconds', '{} minutes'), 'tools/__init__')
 
 

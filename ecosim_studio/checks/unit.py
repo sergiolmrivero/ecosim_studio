@@ -234,6 +234,10 @@ def check_payment(spec, transaction, result):
                 if bank_ids:
                     payer.bank = make(bank_ids[0], 'payer_bank')
                     receiver.bank = payer.bank if same_bank else make(bank_ids[0], 'receiver_bank')
+                    if payer_id == bank_ids[0]:  # a bank pays from its own account
+                        del agents['payer_bank']
+                        payer.bank = payer
+                        receiver.bank = payer if same_bank else receiver.bank
                 simulation = SimpleNamespace(agents_of_type=lambda kind: {
                     a.name: a for a in agents.values() if a.type == kind})
                 for i in {i for e in transaction['effects']
@@ -242,7 +246,7 @@ def check_payment(spec, transaction, result):
                         make(i, f'issuer {i}')
                 before = {n: dict(vars(a)) for n, a in agents.items()}
                 try:
-                    Ledger(simulation).settle(transaction['id'], payer, receiver, 10.0)
+                    Ledger(simulation).apply(transaction['id'], payer, receiver, 10.0)
                 except Exception as error:
                     result.add(finding('UN-06', 'blocking', f'The payment "{transaction["label"]}" '
                                        'cannot be made', [transaction['id']],
@@ -259,13 +263,18 @@ def check_payment(spec, transaction, result):
                        and spec.instruments[i]['kind'] == 'financial'}
                 paid = abs(before['payer'].get(_means(model_data, payer, transaction), 0)
                            - getattr(payer, _means(model_data, payer, transaction), 0) - 10) < 1e-9
+                if not paid:  # who issues the money pays by owing more
+                    paid = abs(sum((getattr(payer, variable) - before['payer'][variable])
+                                   * (1 if account.endswith('.asset') else -1) for account, variable
+                                   in model_data.STOCKS.get(payer.type, {}).items() if spec.instruments[
+                                       account.split('.')[0]]['kind'] == 'financial') + 10) < 1e-9
                 problem = None
                 if gap:
                     instrument, amount = next(iter(gap.items()))
                     problem = (f'After a payment "{transaction["label"]}" of 10, '
                                f'{spec.instruments[instrument]["label"].lower()} of all sectors '
                                f'together changed by {amount:g}. Each payment needs both sides')
-                elif not paid:
+                elif not paid and transaction.get('kind', 'payment') == 'payment':
                     problem = f'"{transaction["label"]}": the payer does not pay the amount'
                 result.add(problem and finding('UN-06', 'blocking', problem, [transaction['id']]))
 

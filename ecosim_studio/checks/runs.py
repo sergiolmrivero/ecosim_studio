@@ -202,13 +202,16 @@ def solvency(exec_dir, spec):
             when = f'Period {int(row["period"]) + 1}: '
             if row['kind'] == 'unpaid':
                 item = spec.transactions[row['item']]
-                if item.get('if_insufficient_funds', 'default') != 'default':
+                if item.get('if_insufficient_funds', 'default') != 'default' or all(
+                        'payment_missed' in spec.agents[p].get('bankruptcy', {}).get('when', [])
+                        for p in item['payer']):
                     continue
                 message = (f'{when}{row["number"]} payments "{item["label"]}" are not made in full; '
                            f'{amount:,.2f} is missing. The model has no rule for this')
             else:
                 item = agents[row['item']]
-                if item.get('if_net_worth_negative'):
+                if item.get('if_net_worth_negative') or \
+                        'negative_net_worth' in item.get('bankruptcy', {}).get('when', []):
                     continue
                 message = (f'{when}{row["number"]} of {item["population"]["value"]} '
                            f'{item["id"].replace("_", " ")} have negative net worth, {row["example"]} '

@@ -257,6 +257,31 @@ class Routes(Case):
                                                                   'flow_matrix_final'}, True)
         self.assertFalse(self.call('GET', f'{base}/verification')['current'])
 
+    def test_stylized_facts(self):
+        """UI-05, VER-06: the table in the tab Verification."""
+        root = small.with_code(self.projects / 'model', lambda data: [
+            s.update(periods=30, runs=1) for s in data['scenarios']])
+        base = '/api/projects/model/verification/facts'
+        found = self.call('GET', base)
+        self.assertEqual((found['runs'], found['results'], found['defined']), ([], [], False))
+        box = Toolbox(root)
+        run = box.start_run('baseline', runs=1, periods=20)['execution']
+        self.assertEqual(box.wait(run), 'done')
+        found = self.call('GET', base)
+        self.assertEqual(found['runs'], [{'execution': run, 'periods': {'baseline': 20}}])
+        whole = box.start_run(None, purpose='analyse')['execution']  # with the periods of the scenarios themselves
+        self.assertEqual(box.wait(whole), 'done')
+        periods = {r['execution']: r['periods'] for r in self.call('GET', base)['runs']}
+        self.assertEqual(periods[whole], {'baseline': 30, 'higher_markup': 30})
+        body = {'execution': run, 'scenario': 'baseline', 'burn_in': 5}
+        result = self.call('POST', base, body)
+        self.assertLessEqual({f['verdict'] for f in result['facts']}, {'not defined', 'too few data'})
+        saved = self.call('GET', base)['results']
+        self.assertEqual([{k: result[k] for k in r} for r in saved], saved)  # the page shows either of them
+        self.assertEqual((result['execution'], len(saved)), (run, 1))
+        self.call('POST', base, {**body, 'burn_in': -1}, 422)
+        self.call('POST', base, {**body, 'scenario': 'none'}, 422)
+
     def test_drift(self):
         root = small.with_code(self.projects / 'model')
         base, path = '/api/projects/model', root / 'models/model.json'

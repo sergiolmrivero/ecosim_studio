@@ -189,6 +189,8 @@ def model_data(spec):
             history[name] = kept
     rows = {}
     for t in spec.data['transactions']:
+        if t.get('kind', 'payment') != 'payment':
+            continue  # loans and losses are no payments
         rows.setdefault(t['flow_row'], t['label'] if t['flow_row'] not in rows else None)
     return {
         'PHASES': [{'id': p['id'], 'kind': p['kind'],
@@ -199,16 +201,19 @@ def model_data(spec):
         'SECTORS': {a['class_name']: a['sector'] for a in spec.data['agents']},
         'SECTOR_ORDER': list(dict.fromkeys(a['sector'] for a in spec.data['agents'])),
         'INSTRUMENTS': {i['id']: {'label': i['label'], 'kind': i['kind'],
-                                  'issuers': i.get('issuers', []), 'unit_value': units[i['id']]}
+                                  'issuers': i.get('issuers', []), 'unit_value': units[i['id']],
+                                  'duration': i.get('contract', {}).get('duration')}
                         for i in spec.data['instruments']},
         'STOCKS': stocks,
         'FLOW_ROWS': rows,
         'TRANSACTIONS': {t['id']: {
-            'label': t['label'], 'instrument': t['instrument'], 'flow_row': t['flow_row'],
+            'label': t['label'], 'kind': t.get('kind', 'payment'), 'instrument': t['instrument'], 'flow_row': t['flow_row'],
             'payer_account': t.get('payer_account', 'current'),
             'receiver_account': t.get('receiver_account', 'current'),
             'shortage': t.get('if_insufficient_funds', 'refuse'), 'effects': t['effects']}
             for t in spec.data['transactions']},
+        'BANKRUPTCY': {a['class_name']: _bankruptcy(a['bankruptcy']) for a in spec.data['agents']
+                       if a.get('bankruptcy')},
         'MARKETS': {m['id']: {
             'space': m['space_name'], 'demand': m['demand_side'], 'supply': m['supply_side'],
             'rule': m['matching']['rule'],
@@ -222,8 +227,16 @@ def model_data(spec):
             'residual_demand': m.get('rationing', {}).get('residual_demand', 'try_observed_partners'),
             'price_rule': m['price_rule'],
             'budget_limited': m.get('rationing', {}).get('budget_limited', False),
-            'settled_at_once': spec.settled_at_once(m)} for m in spec.data['markets']},
+            'loan': spec.loan_of(m),
+            'settled_at_once': [t for t in spec.settled_at_once(m) if t != spec.loan_of(m)]} for m in spec.data['markets']},
     }
+
+
+def _bankruptcy(rule):
+    collateral, capital = rule.get('collateral'), rule.get('capital_ratio')
+    return {**{k: rule.get(k) for k in ('when', 'claims', 'write_off', 'owners', 'rescue', 'repayment')},
+            'collateral': collateral and (collateral['instrument'], collateral['recovery']),
+            'capital_ratio': capital and (capital['ratio'], capital['assets'])}
 
 
 def _switching(spec, market):
@@ -347,6 +360,11 @@ def skeletons(spec):
             lines += ['', '    def traded(self, market, quantity, price, partner, bought):',
                       '        """Note the result of one trade."""',
                       f'        raise NotImplementedError({a["id"] + ".traded"!r})']
+        if any(m and spec.loan_of(spec.markets[p['actors'][0]]) and
+               a['id'] in spec.markets[p['actors'][0]]['supply_side'] for p, m in phases):
+            lines += ['', '    def grants(self, market, borrower, amount, rate):',
+                      '        """The amount lent to a borrower who asks for ``amount``; 0 refuses."""',
+                      f'        raise NotImplementedError({a["id"] + ".grants"!r})']
         files[f'agents/{a["id"]}.py'] = '\n'.join(lines) + '\n'
     classes = {a['class_name']: a['id'] for a in spec.data['agents']}
     files['agents/__init__.py'] = (

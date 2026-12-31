@@ -19,6 +19,7 @@ For each method of the job:
 2. Do the actions in the order of the docstring: read the inputs, call the equation, store the result in the agent's own variable, then pay.
 3. In a **market phase** the method has the name of the phase on both sides of the market. It only places one demand or offer. The market then matches and settles.
 4. In `traded` note the result of each trade: quantity bought or sold, money spent, partner.
+   In a **credit market** the borrower demands an amount of money and the bank offers it at a rate. `grants` of the bank answers each request with the amount it lends, 0 to refuse. The market makes the loan.
 5. If the class needs working values that are not variables of the specification, for example the list of employees, set them empty in the phase that uses them first, or in `start_run`.
 6. Call `validate_code` after each class.
 
@@ -34,6 +35,9 @@ If the method exists already, the job names the items that have changed. Compare
 | An equation | `equations.price(...)`, with the arguments in the order of the function |
 | Demand or offer | `self.market('goods_market').place_demand(self, quantity)`; `.place_offer(self, quantity, price)` |
 | A payment | `paid = self.ledger.settle('wage_payment', payer, receiver, amount)`; `paid.amount` is what was really paid, `paid.status` is `paid`, `partly_paid` or `unpaid` |
+| The agent's own loans | `self.ledger.contracts('loans', borrower=self)`; each has `lender`, `outstanding`, `rate`, `age` and `instalment`, the amount due |
+| Repay a loan | `self.ledger.repay('loan_repayment', loan)` pays the instalment; interest is a payment: `self.ledger.settle('loan_interest', self, loan.lender, interest)` |
+| Loans that exist at the start | in `start_run`: `self.ledger.open_loans('loans', self.bank, self, self.loans, rate)`; they must add up to the stocks of both sides |
 | Money available for a payment | `self.ledger.funds(self, 'purchase')` |
 | All agents of a type, or their sum | `self.members('household')`, `self.total('firm', 'dividends', lag=1)` |
 | A random number | `self.simulation.random` for choices, `numpy.random` for values |
@@ -59,6 +63,8 @@ If a class defines `start_run`, it calls `super().start_run()` first.
 - Trades of a market are paid by the market if the specification settles them there. Pay in a phase only what the docstring names.
 - An agent uses only information that exists at that phase. If a value is determined later, the specification must give a lag.
 - Set quantities that add up over trades to zero in the market phase, before the trades. Otherwise the last period's trades are counted again.
+- Bankruptcies are carried out by the program in their own event. Do not write them.
+- An agent with an account at a bank sets `self.bank` in `start_run`.
 - `step()` stays empty, and is not written.
 
 ## Outputs

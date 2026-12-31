@@ -18,6 +18,7 @@ from pathlib import Path
 from . import (calibration, checks, corrections, documents, guard, pdf, revision, spec as specification, trace, values,
                workflow)
 from .access import Access
+from .checks import empirical
 from .project import (HERE, INVENTORY, SPEC, STATE, ProjectError, approved, blocking, digest, finding, is_spec_project, read_json,
                       removed, write_json)
 from .projects import StudioError, check_name
@@ -491,6 +492,33 @@ def register(route):
             raise ProjectError('NOT_FOUND', 'The last verification made no run')
         from .tools import Toolbox
         return trace.tables(root, Toolbox(root).execution_dir(report['execution']), q.get('run'))
+
+    @route('GET', f'{BASE}/verification/facts')
+    def saved_facts(studio, q, body, project):
+        """Runs that can be compared with the stylized facts, and the comparisons made before."""
+        root = root_of(studio, project)
+        model = read_json(root / SPEC)
+        swept = {data.get('execution') for _, data in calibration.sweep.sweeps(root)}
+        found = []
+        for e in studio.executions.list(project):
+            if e['state'] == 'done' and e['id'] not in swept:
+                used = read_json(root / 'runs/executions' / e['id'] / 'metadata.json') or {}
+                used = (used.get('scenarios') or {}).get('scenarios') or {}
+                found.append({'execution': e['id'], 'periods': {
+                    name: s['scenario_parameters']['no_of_steps'] for name, s in used.items()}})
+        results = [read_json(p) for p in sorted((root / checks.REPORTS).glob('facts_*.json'))]
+        known = {e['execution'] for e in found}
+        return {'runs': found, 'results': [r for r in results if r and r.get('execution') in known],
+                'defined': bool(model and model.get('indicators')), 'needed': empirical.MIN_PERIODS,
+                'scenarios': [{k: s.get(k, 0) for k in ('id', 'name', 'burn_in')} for s in (model or {}).get('scenarios', [])]}
+
+    @route('POST', f'{BASE}/verification/facts')
+    def compare_facts(studio, q, body, project):
+        """Compare one scenario of a finished run with the stylized facts of the business cycle."""
+        burn_in = body.get('burn_in')
+        if burn_in is not None and (isinstance(burn_in, bool) or not isinstance(burn_in, int) or burn_in < 0):
+            raise ProjectError('BAD_INPUT', 'The number of first periods left out must be a whole number, 0 or more')
+        return toolbox(studio, project).stylized_facts(str(body.get('execution')), body.get('scenario'), burn_in)
 
     # parameter sweeps -----------------------------------------------------
 

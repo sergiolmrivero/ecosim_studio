@@ -34,12 +34,14 @@ class Market(ModelObject, Space):
         self.unsold_supply = 0.0
 
     def _first_partners(self):
-        """A random last seller for each buyer, with equal numbers for each seller."""
-        buyers = [a.name for side in self.rules['demand'] for a in self.members(side)]
+        """A random last seller for each buyer; each seller gets equal numbers of each type."""
+        groups = [[a.name for a in self.members(side)] for side in self.rules['demand']]
         sellers = [a.name for side in self.rules['supply'] for a in self.members(side)]
-        self.simulation.random.shuffle(buyers)
+        for buyers in groups:
+            self.simulation.random.shuffle(buyers)
         self.simulation.random.shuffle(sellers)
-        return {buyer: sellers[i % len(sellers)] for i, buyer in enumerate(buyers)} if sellers else {}
+        return {buyer: sellers[i % len(sellers)] for buyers in groups
+                for i, buyer in enumerate(buyers)} if sellers else {}
 
     def _clear(self):
         self.demands, self.offers = [], []
@@ -111,6 +113,11 @@ class Market(ModelObject, Space):
         """One trade; returns the quantity that was paid for."""
         buyer, seller = demand.agent, offer.agent
         quantity, price = min(demand.quantity, offer.quantity), self.price(demand, offer)
+        if self.rules['loan']:  # the quantity is an amount of money, the price its rate
+            quantity = min(seller.grants(self.market_id, buyer, quantity, price), quantity)
+            loan = self.ledger.lend(self.rules['loan'], seller, buyer, quantity, price) \
+                if quantity > 0 else None
+            quantity = loan.original if loan else 0
         for transaction in self.rules['settled_at_once']:
             if self.rules['budget_limited']:
                 funds = self.ledger.funds(buyer, transaction)

@@ -332,7 +332,7 @@ def _names_in_agent(spec, agent, path, tree):
             elif node.func.attr == 'market' and values[0] not in spec.markets:
                 unknown(values[0], spec.markets, node, who)
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and \
-                node.func.attr == 'settle' and node.args and isinstance(node.args[0], ast.Constant) \
+                node.func.attr in ('settle', 'lend', 'repay', 'write_off') and node.args and isinstance(node.args[0], ast.Constant) \
                 and node.args[0].value not in spec.transactions:
             unknown(node.args[0].value, spec.transactions, node, who)
         if isinstance(node, ast.Call) and re.search(r'\brandom\b.*seed|default_rng|Random$',
@@ -348,6 +348,9 @@ def _names_in_agent(spec, agent, path, tree):
                                     technical=path))
     if 'traded' in nodes and generate.is_stub(nodes['traded']):
         findings.append(finding('ST-04', 'blocking', f'{agent["class_name"]} does not note its trades '
+                                'yet', [agent['id']], technical=path))
+    if 'grants' in nodes and generate.is_stub(nodes['grants']):
+        findings.append(finding('ST-04', 'blocking', f'{agent["class_name"]} does not decide on loans '
                                 'yet', [agent['id']], technical=path))
     findings += _formulas(agent, path, cls)
     return findings

@@ -14,8 +14,8 @@ SWITCHING_PRICES = ('new_price', 'old_price')  # inputs that the market fills in
 HAND = 1e-5  # relative tolerance for values calculated by hand
 # names that the framework or the templates use for something else
 RESERVED = {'name', 'type', 'role', 'simulation', 'model', 'spaces', 'agents', 'alive', 'step',
-            'update', 'schedule', 'now', 'rng', 'my_step', 'economy', 'ledger', 'past', 'market',
-            'members', 'total', 'traded', 'start_run', 'end_period', 'active_scenario', 'bank',
+            'update', 'schedule', 'now', 'rng', 'my_step', 'economy', 'ledger', 'past', 'remember', 'market',
+            'members', 'total', 'traded', 'grants', 'start_run', 'end_period', 'active_scenario', 'bank',
             'parameters', 'variables', 'trade', 'price_rule', 'rules', 'demands', 'offers',
             'traded_quantity', 'unmet_demand', 'unsold_supply', 'get_attribute', 'actions',
             'no_of_runs', 'no_of_steps', 'scenario_vars', 'run_phase', 'on_start', 'enter', 'exit'}
@@ -86,6 +86,16 @@ class Spec:
                  if a['uses'] == 'transaction' and p['kind'] != 'market'}
         return [t for t in market['settlement'] if t not in later]
 
+    def loan_of(self, market):
+        """The new loan that each trade of a credit market makes, or None."""
+        return next((t for t in self.settled_at_once(market) if t in self.transactions
+                     and self.transactions[t].get('kind') == 'credit'), None)
+
+    def used_in_bankruptcies(self):
+        """Transactions that the program makes by itself when somebody goes bankrupt."""
+        return {a['bankruptcy'][k] for a in self.data['agents'] if a.get('bankruptcy')
+                for k in ('write_off', 'rescue', 'repayment') if a['bankruptcy'].get(k)}
+
     def items(self):
         """{'equation firm.price': item, ...}: everything the user approves."""
         found = {'metadata': {k: v for k, v in self.data['metadata'].items() if k != 'documents'}}
@@ -93,6 +103,8 @@ class Spec:
                      'phases', 'scenarios'):
             for item in self.data[part]:
                 found[f'{part[:-1]} {item["id"]}'] = item
+        for item in self.data.get('indicators', []):
+            found[f'indicator {item["id"]}'] = item
         return found
 
 
@@ -299,8 +311,11 @@ def _references(spec):
         for effect in t['effects']:
             need(effect['instrument'] in spec.instruments, t['id'], f'"{effect["instrument"]}"')
         need(t['amount'] in variables or t['amount'] in spec.equations
-             or (t['amount'] == TRADE_VALUE and t['id'] in at_trade), t['id'],
+             or (t['amount'] == ('quantity' if t.get('kind') == 'credit' else TRADE_VALUE)
+                 and t['id'] in at_trade)
+             or (t['amount'] == 'bankruptcy' and t['id'] in spec.used_in_bankruptcies()), t['id'],
              f'the amount "{t["amount"]}"')
+    findings += _loans_and_bankruptcies(spec, need)
     known = {'equation': spec.equations, 'transaction': spec.transactions, 'market': spec.markets}
     for p in spec.phases:
         for actor in p['actors']:
@@ -318,6 +333,76 @@ def _references(spec):
         for item in spec.data[part]:
             need(item['provenance'].get('issue') in (None, *issues), item['id'],
                  f'the question "{item["provenance"].get("issue")}"')
+    return findings
+
+
+def _loans_and_bankruptcies(spec, need):
+    """The parts of decision 027 fit together."""
+    findings = []
+
+    def wrong(item, text):
+        findings.append(finding('ST-01', 'blocking', f'{item}: {text}', [item]))
+
+    def accounts(agent):
+        return {(a['instrument'], a['side']) for a in map(spec.account, spec.variables_of(agent)) if a}
+
+    def transaction(agent, rule, key, kind):
+        name = rule.get(key)
+        if name:
+            need(name in spec.transactions, agent, f'the transaction "{name}"')
+            if spec.transactions.get(name, {'kind': kind}).get('kind', 'payment') != kind:
+                wrong(agent, f'"{name}" must be a transaction of the kind "{kind}"')
+
+    def model_value(item, name):
+        need(name in spec.variables, item, name)
+        if name.split('.')[0] != 'model':
+            wrong(item, f'{name} must belong to the model')
+    for i in spec.data['instruments']:
+        if i.get('contract'):
+            model_value(i['id'], i['contract']['duration'])
+            if i['kind'] != 'financial':
+                wrong(i['id'], 'only a financial instrument can be a list of contracts')
+    for t in spec.data['transactions']:
+        if t.get('kind') == 'credit' and not any(spec.instruments.get(e['instrument'], {}).get('contract')
+                                                 for e in t['effects']):
+            wrong(t['id'], 'a loan needs an instrument with "contract"')
+    phases = {a for p in spec.phases if p['kind'] == 'accounting' for a in p['actors']}
+    for a in spec.data['agents']:
+        rule = a.get('bankruptcy')
+        if not rule:
+            continue
+        name, claims = a['id'], rule['claims']
+        need(claims in spec.instruments, name, f'the instrument "{claims}"')
+        if (claims, 'liability') not in accounts(name):
+            wrong(name, f'it does not owe {claims}, so they cannot be cancelled')
+        for key, kind in (('write_off', 'write_off'), ('rescue', 'payment'), ('repayment', 'credit')):
+            transaction(name, rule, key, kind)
+        for owner in rule.get('owners', []):
+            need(owner in spec.agents, name, f'the agent "{owner}"')
+        if rule.get('capital_ratio'):
+            model_value(name, rule['capital_ratio']['ratio'])
+            need(rule['capital_ratio']['assets'] in spec.instruments, name,
+                 f'"{rule["capital_ratio"]["assets"]}"')
+        elif not spec.instruments.get(claims, {}).get('contract'):
+            wrong(name, f'{claims} need "contract", so that the loss can be divided between the lenders')
+        if rule.get('collateral'):
+            model_value(name, rule['collateral']['recovery'])
+            if (rule['collateral']['instrument'], 'asset') not in accounts(name):
+                wrong(name, f'it does not own {rule["collateral"]["instrument"]}')
+        if name not in phases and a.get('base') not in phases:
+            findings.append(finding('CS-11', 'blocking', f'The bankruptcy of {name} does not appear in '
+                                    'the order of events. It needs an event of the kind "accounting"',
+                                    [name]))
+    for p in spec.phases:
+        for actor in p['actors'] if p['kind'] == 'accounting' else []:
+            if not any(spec.agents[m].get('bankruptcy') for m in spec.members(actor)):
+                wrong(p['id'], f'{actor} has no bankruptcy rule, so nothing happens in this event')
+    for i in spec.data.get('indicators', []):
+        for variable in i['variables'] + i.get('divided_by', []):
+            need(variable in spec.variables, i['id'], variable)
+            if not spec.variables.get(variable, {'observed': True})['observed'] and \
+                    not variable.split('.')[0] in spec.markets:
+                wrong(i['id'], f'{variable} must be observed')
     return findings
 
 
@@ -407,6 +492,12 @@ def _definitions(spec):
     used |= {m['matching'].get(k) for m in spec.data['markets']
              for k in ('partners_observed', 'intensity_of_choice')}
     used |= {(spec.account(v) or {}).get('unit_value') for v in spec.data['variables']}
+    used |= {p for e in spec.data['equations'] for i in e['inputs'] if 'random_draw' in i
+             for p in i['random_draw']['parameters'].values()}
+    used |= {i.get('contract', {}).get('duration') for i in spec.data['instruments']}
+    rules = [a['bankruptcy'] for a in spec.data['agents'] if a.get('bankruptcy')]
+    used |= {r.get('collateral', {}).get('recovery') for r in rules}
+    used |= {r.get('capital_ratio', {}).get('ratio') for r in rules}
     populations = {a['population'].get('symbol') for a in spec.data['agents']}
     for v in spec.data['variables']:
         if v['kind'] == 'parameter' and v['id'] not in used and v['symbol'] not in populations \
@@ -523,7 +614,8 @@ def _order(spec):
                                     'of events', [e['id']]))
     for t in spec.data['transactions']:
         in_market = any(t['id'] in spec.settled_at_once(m) for m in spec.data['markets'])
-        if not in_market and t['id'] not in {a.get('ref') for _, a in spec.actions()}:
+        if not in_market and t['id'] not in {a.get('ref') for _, a in spec.actions()} \
+                | spec.used_in_bankruptcies():
             findings.append(finding('CS-11', 'blocking', f'The payment "{t["label"]}" does not appear '
                                     'in the order of events', [t['id']]))
     for m in spec.data['markets']:
