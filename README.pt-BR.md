@@ -129,7 +129,11 @@ aprovação dessa equação. As contas do modelo têm de fechar em cada período
   é medido. O número de rodadas e o tempo aparecem antes de começar. Os resultados são um gráfico e uma tabela
   por valor, e um CSV com uma linha por rodada. Se o programa calculou o estado estacionário do modelo, ele o
   calcula de novo para cada valor.
-- **Limites desta versão.** Sem contratos de crédito e sem falências.
+- **Crédito e falência.** Empréstimos são contratos com taxa e duração; firmas e bancos podem falir, segundo as
+  regras que o seu modelo descreve. Cada perda é lançada nas contas de quem a sofre.
+- **Fatos estilizados.** Na aba *Verificação*, uma execução com pelo menos 100 períodos (após os primeiros) pode
+  ser comparada com o ciclo econômico de economias reais: volatilidade, persistência, movimento com o produto,
+  tamanho das firmas.
 - **O código gerado é executado no seu computador**, em um processo separado, com limites de tempo e de
   memória. Isso protege contra erros, não contra um atacante. Para um documento de origem desconhecida,
   use uma máquina virtual.
@@ -210,6 +214,18 @@ Opções do `ecosim-studio` (as mesmas do `run_studio.py`):
 | `--import DIR` / `--link DIR` | | importa um projeto (cópia ou no lugar) |
 | `--name` | nome da pasta | nome do projeto importado |
 | `--open` | | abre o navegador |
+
+### Um exemplo completo: o modelo de referência
+
+O modelo de Caiani et al. (2016), com 8000 famílias, 120 firmas, 10 bancos, um governo e um banco central, pode ser
+construído como projeto, do documento LaTeX às execuções concluídas. Isso leva cerca de 15 minutos e exige uma cópia
+deste repositório; o pacote no PyPI não contém `tests/`:
+
+```bash
+python tests/benchmark.py workspace/projects/BenchmarkModel
+```
+
+O documento, a especificação e o código foram escritos à mão, não por agentes Claude.
 
 ## Estrutura
 

@@ -1,2 +1,2 @@
 """EcoSimStudio: forms, code skeletons and dashboard for ABMEcoSim models."""
-__version__ = '0.6.0'
+__version__ = '0.1.0'

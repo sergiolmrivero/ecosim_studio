@@ -219,7 +219,8 @@ too unless you uncheck that option. A project with a running execution cannot be
 ### A complete example: the benchmark model
 
 The model of Caiani et al. (2016), with 8000 households, 120 firms, 10 banks, a government and a central bank, can be
-built as a project, from its LaTeX document to finished runs. This takes about 15 minutes:
+built as a project, from its LaTeX document to finished runs. This takes about 15 minutes and needs a copy of this
+repository; the package on PyPI does not contain `tests/`:
 
 ```bash
 python tests/benchmark.py workspace/projects/BenchmarkModel
