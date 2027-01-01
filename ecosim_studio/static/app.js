@@ -1329,9 +1329,10 @@
     const previous = panel.querySelector('.charts');
     if (previous) previous.classList.add('refreshing');
     try {
-      const key = `${d.exec}|${d.observer}|${d.stat}`;
+      // one scenario with its replicas, or the means of all: a large execution has too many values for both
+      const key = `${d.exec}|${d.observer}|${d.stat}|${d.scenario}`;
       if (!d.series || d.series.key !== key || d.vars.some((v) => !(d.series.data.variables || []).includes(v))) {
-        const data = await api('GET', projectUrl(`/executions/${d.exec}/series?${qs({ observer: d.observer, stat: d.stat, vars: d.vars.join(',') })}`));
+        const data = await api('GET', projectUrl(`/executions/${d.exec}/series?${qs({ observer: d.observer, stat: d.stat, vars: d.vars.join(','), ...(comparing ? { replicas: 0 } : { scenario: d.scenario }) })}`));
         d.series = { key, data };
       }
     } catch (e) { fail(e); return; }

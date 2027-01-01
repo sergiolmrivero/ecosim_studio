@@ -265,7 +265,7 @@ def _equations(text, file, prose=None):
     """Displayed equations. ``prose`` finds the place where ordinary text begins in a formula, if any."""
     found = []
     names = '|'.join(DISPLAYED)
-    opening = re.compile(rf'\\begin\{{({names})(\*?)\}}|\\\[|(?<!\\)\$\$')
+    opening = re.compile(rf'\\begin\{{({names})(\*?)\}}|(?<!\\)\\\[|(?<!\\)\$\$')
     position = 0
     while match := opening.search(text, position):
         if match.group(1):

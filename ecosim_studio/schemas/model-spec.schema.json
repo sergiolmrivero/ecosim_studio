@@ -188,7 +188,8 @@
           "properties": {
             "instrument": {"$ref": "common.schema.json#/$defs/name"},
             "side": {"enum": ["asset", "liability"]},
-            "unit_value": {"$ref": "common.schema.json#/$defs/qualified_name", "description": "Value of one unit of a real asset"}
+            "unit_value": {"$ref": "common.schema.json#/$defs/qualified_name", "description": "Value of one unit of a real asset"},
+            "unit_value_statistic": {"enum": ["mean", "min", "max"], "description": "Which value counts if several economic agents other than the holder have one, for example several sellers"}
           }
         },
         "calibration_class": {"enum": ["pre_steady_state", "derived", "free"]},

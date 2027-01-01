@@ -7,6 +7,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import small
 from ecosim_studio import checks, spec, tools
@@ -171,6 +172,80 @@ class Tools(Case):
         other = Toolbox(self.box.root)          # as from another program
         self.assertEqual(call(other, 'cancel_run', {'execution': long})['state'], 'cancelled')
         self.assertEqual(call(self.box, 'get_run_status', {'execution': long})['state'], 'cancelled')
+
+    def finished(self, box, number, runs, periods, duration, size=0, **more):
+        """Pretend a finished execution."""
+        folder = box.root / f'runs/executions/20270101_00000{number}_000000'
+        (folder / 'runs').mkdir(parents=True)
+        (folder / 'runs/x.parquet').write_bytes(b'x' * size)
+        write_json(folder / 'status.json', {'state': 'done', 'total_runs': runs, 'total_steps': periods,
+                                            'duration': duration, **more})
+        return folder
+
+    def test_estimate(self):
+        box = Toolbox(small.with_code(self.folder / 'estimate'))
+        with mock.patch('os.cpu_count', lambda: 16):
+            self.assertIsNone(box.estimate([(1, 100)])[1])  # nothing measured yet
+            self.finished(box, 1, 10, 500, 1000.0, 50_000, parallel=5)  # 0.2 s x 5 processes
+            self.finished(box, 2, 2, 20, 60.0, parallel=2)  # the later and short check
+            seconds, size = box.estimate([(20, 400), (20, 400)])
+            self.assertAlmostEqual(seconds, 16000, delta=1)
+            self.assertAlmostEqual(size / 16000, 10, delta=0.5)
+            self.assertEqual(box.estimate([(2, 20)])[0], 120)  # a check is estimated from a check
+            model = json.loads((box.root / 'models/model.json').read_text())
+            model['simulation_parameters'] = {'parallel_runs': 10}
+            write_json(box.root / 'models/model.json', model)
+            self.assertAlmostEqual(box.estimate([(20, 400), (20, 400)])[0], 1600, delta=1)
+            self.assertAlmostEqual(box.estimate([(2, 400)])[0], 400, delta=1)  # only two at once
+            # version 0.1.0 did not note the number of processes in the status
+            old = self.finished(box, 3, 10, 5000, 100.0)
+            write_json(old / 'metadata.json', {'model': {'simulation_parameters': {'parallel_runs': 5}}})
+            self.assertAlmostEqual(box.estimate([(10, 5000)])[0], 50, delta=1)
+
+    def test_permission_for_exactly_this_run(self):
+        from ecosim_studio import commands
+        box = Toolbox(small.with_code(self.folder / 'permission'))
+        run = {'scenario': 'baseline', 'periods': 2, 'purpose': 'analyse'}
+
+        def allow(*options):
+            with mock.patch('builtins.print'):
+                return commands.main(['allow', str(box.root), *options, '--name', 'Test'], lambda name, _: name)
+        with mock.patch.object(tools, 'MANY_RUNS', 1):
+            self.assertEqual(self.error('start_run', {**run, 'runs': 2}, box), 'APPROVAL_REQUIRED')
+            self.assertEqual(allow('large_run', '--scenario', 'baseline', '--runs', '2', '--periods', '2'), 0)
+            self.assertEqual(self.error('start_run', {**run, 'runs': 3}, box), 'APPROVAL_REQUIRED')
+            self.assertEqual(self.error('start_run', {'scenario': 'baseline', 'purpose': 'analyse'}, box), 'APPROVAL_REQUIRED')
+            started = call(box, 'start_run', {**run, 'runs': 2})
+            self.assertTrue(started['ok'], started)
+            self.assertEqual(box.wait(started['execution']), 'done')
+        with mock.patch('sys.stderr'):
+            self.assertEqual(allow('large_run', '--scenario', 'x'), 1)
+            self.assertEqual(allow('first_run', '--runs', '2'), 1)
+            self.assertEqual(allow('large_run'), 1)  # the stage does not wait for it
+
+    def test_only_what_is_needed_is_read(self):
+        from ecosim_studio.checks import runs
+        folder = self.box.execution_dir(self.run_id)
+        full = runs.frames(folder)['agent', 'Firm']
+        firm = runs.observers(folder)['agent', 'Firm']
+        part = runs.read_table(firm, ['price'], 'baseline', [1], [2, 3])
+        wanted = full[(full['run'] == 1) & full['step'].between(2, 3)].reset_index(drop=True)
+        self.assertEqual(list(part.columns), ['scenario', 'run', 'step', 'agent_name', 'price'])
+        self.assertTrue(part.equals(wanted[part.columns]))
+        self.assertEqual(len(runs.read_table(firm, scenario='x')), 0)
+        query = {'execution': self.run_id, 'owner': 'firm', 'variables': ['price', 'sales']}
+        for statistic in ('mean', 'sum'):
+            rows = call(self.box, 'query_results', {**query, 'statistic': statistic})['rows']
+            table = getattr(full.groupby(runs.KEYS)[['price', 'sales']], statistic)().reset_index()
+            for found, expected in zip(rows, table.itertuples(index=False), strict=True):
+                self.assertEqual(found[:3], list(expected[:3]))
+                self.assertAlmostEqual(found[3], expected[3], 8)
+                self.assertAlmostEqual(found[4], expected[4], 8)
+        with mock.patch.object(runs, 'READ_BYTES', 1000):
+            self.assertEqual(self.error('query_results', {**query, 'statistic': 'series'}), 'TOO_LARGE')
+            self.assertTrue(call(self.box, 'query_results', {**query, 'statistic': 'mean'})['ok'])
+            self.assertTrue(call(self.box, 'query_results', {
+                **query, 'statistic': 'series', 'variables': ['price'], 'periods': [1, 1], 'runs': [0]})['ok'])
 
     def test_results(self):
         query = {'execution': self.run_id, 'owner': 'firm', 'variables': ['price', 'sales']}

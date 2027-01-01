@@ -1392,6 +1392,8 @@
     "The run failed": "A execução falhou",
     "This run has already ended": "Esta execução já terminou",
     "This run is not complete (state: {})": "Esta execução não está completa (estado: {0})",
+    "The results of {} need about {} GB of memory. Ask for fewer variables, runs or periods":
+      "Os resultados de {0} precisam de cerca de {1} GB de memória. Peça menos variáveis, rodadas ou períodos",
     "There are no results for \"{}\". Available: {}": "Não há resultados para \"{0}\". Disponíveis: {1}",
     "{} has no observed variable \"{}\". Did you mean: {}?":
       "{0} não tem a variável observada \"{1}\". Você quis dizer: {2}?",
@@ -1510,6 +1512,10 @@
       "Aceitar o estado estacionário que o programa calculou",
     "Run the generated code. It uses these Python modules: {}":
       "Executar o código gerado. Ele usa estes módulos Python: {0}",
+    "Run all scenarios: {} runs, about {} minutes": "Executar todos os cenários: {0} rodadas, cerca de {1} minutos",
+    "The results need about {} GB on the disk": "Os resultados precisam de cerca de {0} GB no disco",
+    "One unit of {} is worth {}, but {} economic agents have such a value. The specification must say which one counts (unit_value_statistic): the mean, the smallest or the largest":
+      "Uma unidade de {0} vale {1}, mas {2} agentes econômicos têm esse valor. A especificação deve dizer qual conta (unit_value_statistic): a média, o menor ou o maior",
     "There is no approval of the kind {}": "Não há aprovação do tipo {0}",
     "The budget must be a positive amount in USD": "O orçamento deve ser um valor positivo em USD",
     "Unknown Claude model: {}": "Modelo do Claude desconhecido: {0}",

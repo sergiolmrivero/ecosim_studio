@@ -10,6 +10,7 @@ from pathlib import Path
 from ..project import ProjectError, finding
 
 KEYS = ['scenario', 'run', 'step']
+READ_BYTES = 4_000_000_000  # largest table that is read as a whole
 NOT_COMPARED = {'simulation', 'observer', 'sim_time', 'time'}
 TABLES = ('balance_sheet_initial', 'balance_sheet_final', 'flow_matrix_initial', 'flow_matrix_final')
 TEXTS = {
@@ -94,23 +95,60 @@ def phase_order(exec_dir, spec):
 # observed values
 # ----------------------------------------------------------------------
 
-def frames(exec_dir):
-    """{(kind, entity): table} of an execution, sorted, without technical columns."""
-    import pandas as pd
+def observers(exec_dir):
+    """{(kind, entity): observer} of an execution."""
+    from ..results import read_metadata
     path = Path(exec_dir) / 'metadata.json'
     if not path.is_file():
         raise ProjectError('NOT_FINISHED', 'This run has no results yet')
-    found = {}
-    for observer in json.loads(path.read_text(encoding='utf-8'))['observers']:
-        frame = pd.read_parquet(observer['file'])
-        frame['scenario'] = frame['scenario'].astype(str)
-        for column in ('run', 'step'):
-            frame[column] = pd.to_numeric(frame[column]).astype(int)
-        keys = [*KEYS, observer['id_column']]
-        frame = frame.sort_values(keys, kind='stable').reset_index(drop=True)
-        found[observer['kind'], observer['entity']] = frame[
-            [c for c in frame.columns if c not in NOT_COMPARED]]
-    return found
+    return {(o['kind'], o['entity']): o for o in read_metadata(path)['observers']}
+
+
+def columns_of(observer):
+    """Names in the file of an observer, without technical columns."""
+    import pyarrow.parquet as pq
+    return [c for c in pq.read_schema(observer['file']).names if c not in NOT_COMPARED]
+
+
+def read_table(observer, variables=None, scenario=None, runs=None, periods=None):
+    """Rows of an observer, sorted. Only what is asked for is read, and never more than READ_BYTES."""
+    import pandas as pd
+    from ..results import Executions
+    path, names = Path(observer['file']), columns_of(observer)
+    if variables is not None:
+        names = [c for c in names if c in {*KEYS, observer['id_column'], *variables}]
+    contents, rows, chosen = Executions.read_contents(path, observer), 0, []
+    for (name, run), found in contents['runs'].items():
+        if (scenario is None or str(name) == scenario) and (runs is None or run in runs):
+            share = 1
+            if periods:
+                steps = min(found['last'], periods[-1]) - max(found['first'], periods[0]) + 1
+                share = max(steps, 0) / (found['last'] - found['first'] + 1)
+            rows += found['rows'] * share
+            chosen.append((name, run))
+    size = rows * sum(8 if c in contents['numeric'] or c in ('run', 'step') else 24 for c in names)
+    if size > READ_BYTES:
+        raise ProjectError('TOO_LARGE', f'The results of {observer["entity"]} need about {size / 1e9:.0f} GB '
+                           'of memory. Ask for fewer variables, runs or periods')
+    filters = [(key, 'in', sorted({c[i] for c in chosen})) for i, key in enumerate(('scenario', 'run'))]
+    if periods:
+        filters += [('step', '>=', periods[0]), ('step', '<=', periods[-1])]
+    frame = pd.read_parquet(path, columns=names, filters=filters if chosen else None)
+    if not chosen:
+        frame = frame.head(0)
+    frame['scenario'] = frame['scenario'].astype(str)
+    for column in ('run', 'step'):
+        frame[column] = pd.to_numeric(frame[column]).astype(int)
+    return frame.sort_values([*KEYS, observer['id_column']], kind='stable').reset_index(drop=True)
+
+
+def frames(exec_dir, wanted=None, scenario=None):
+    """{(kind, entity): table} of an execution, sorted, without technical columns.
+
+    ``wanted``: {(kind, entity): variables} to read no more than these.
+    """
+    return {key: read_table(observer, None if wanted is None else wanted[key], scenario)
+            for key, observer in observers(exec_dir).items() if wanted is None or key in wanted}
 
 
 def first_difference(a, b, scenario, runs=None):

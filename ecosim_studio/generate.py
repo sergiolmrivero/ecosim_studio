@@ -175,8 +175,7 @@ def model_data(spec):
             if account:
                 accounts[f'{account["instrument"]}.{account["side"]}'] = v['code_name']
                 if account.get('unit_value'):
-                    units[account['instrument']][a['class_name']] = \
-                        tuple(account['unit_value'].split('.'))
+                    units[account['instrument']][a['class_name']] = spec.unit_value(a['id'], account)
         if accounts:
             stocks[a['class_name']] = accounts
     history = {}
@@ -198,6 +197,10 @@ def model_data(spec):
                    for p in spec.phases],
         'CLASSES': classes,
         'HISTORY': history,
+        # values of the whole economy that equations determine: they start again in every run
+        'RESULTS': sorted({v['code_name'] for e in spec.coded_equations()
+                           for v in [spec.variables[e['output']['variable']]]
+                           if v['owner'] == 'model' and v['kind'] != 'parameter'}),
         'SECTORS': {a['class_name']: a['sector'] for a in spec.data['agents']},
         'SECTOR_ORDER': list(dict.fromkeys(a['sector'] for a in spec.data['agents'])),
         'INSTRUMENTS': {i['id']: {'label': i['label'], 'kind': i['kind'],

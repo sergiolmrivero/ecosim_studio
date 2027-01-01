@@ -281,6 +281,7 @@ def _names_in_agent(spec, agent, path, tree):
     findings = []
     variables = {v['code_name'] for v in spec.variables_of(agent['id'])}
     model = {v['code_name'] for v in spec.variables_of('model')} | {'no_of_steps', 'no_of_runs'}
+    recorded = spec.records(agent['id'])
     lengths = spec.history()
     history = {v['code_name']: lengths.get(v['id'], 0) for v in spec.variables_of(agent['id'])}
     cls = next((n for n in tree.body if isinstance(n, ast.ClassDef)
@@ -304,7 +305,7 @@ def _names_in_agent(spec, agent, path, tree):
             elif text in ('self.economy', 'self.active_scenario'):
                 if node.attr not in model:
                     unknown(node.attr, model, node, who)
-                elif isinstance(node.ctx, ast.Store):
+                elif isinstance(node.ctx, (ast.Store, ast.Del)) and node.attr not in recorded:
                     findings.append(finding('ST-08', 'blocking', f'{agent["class_name"]} changes '
                                             f'"{node.attr}", a value of the whole economy',
                                             technical=_at(path, node)))

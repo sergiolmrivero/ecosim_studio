@@ -320,7 +320,8 @@ def execution_summary(studio, q, body, project, exec_id):
 def execution_series(studio, q, body, project, exec_id):
     variables = [v for v in q.get('vars', '').split(',') if v]
     return studio.executions.series(project, exec_id, q.get('observer'),
-                                    q.get('stat', 'mean'), variables, q.get('scenario'))
+                                    q.get('stat', 'mean'), variables, q.get('scenario'),
+                                    q.get('replicas') != '0')
 
 
 @route('GET', '/api/projects/<project>/executions/<exec_id>/distribution')
@@ -347,10 +348,11 @@ def execution_comparison(studio, q, body, project, exec_id):
 
 @route('GET', '/api/projects/<project>/executions/<exec_id>/csv')
 def execution_csv(studio, q, body, project, exec_id):
-    text = studio.executions.csv(project, exec_id, q.get('observer'),
-                                 q.get('stat', 'mean'), q.get('raw') == '1')
     name = f"{project}_{exec_id}_{q.get('observer')}_{'raw' if q.get('raw') == '1' else q.get('stat', 'mean')}.csv"
-    return ('text/csv; charset=utf-8', text.encode('utf-8'), name)
+    if q.get('raw') == '1':
+        return 'text/csv; charset=utf-8', studio.executions.raw_csv(project, exec_id, q.get('observer')), name
+    text = studio.executions.csv(project, exec_id, q.get('observer'), q.get('stat', 'mean'))
+    return 'text/csv; charset=utf-8', text.encode('utf-8'), name
 
 
 workflow_routes.register(route)
@@ -377,6 +379,29 @@ def make_handler(studio):
                 self.send_header('Content-Disposition', f'attachment; filename="{filename}"')
             self.end_headers()
             self.wfile.write(payload)
+
+        def _send_parts(self, content_type, texts, filename):
+            """A file too large for the memory, in chunks. Without the closing chunk, the browser
+            reports an interrupted download instead of keeping half a file as if it were complete."""
+            self.protocol_version = 'HTTP/1.1'  # of this answer only: chunks need it
+            self.close_connection = True
+            self.send_response(200)
+            self.send_header('Content-Type', content_type)
+            self.send_header('Transfer-Encoding', 'chunked')
+            self.send_header('Connection', 'close')
+            self.send_header('Cache-Control', 'no-store')
+            self.send_header('Content-Disposition', f'attachment; filename="{filename}"')
+            self.end_headers()
+            try:
+                for text in texts:
+                    data = text.encode('utf-8')
+                    if data:
+                        self.wfile.write(b'%x\r\n%s\r\n' % (len(data), data))
+                self.wfile.write(b'0\r\n\r\n')
+            except (BrokenPipeError, ConnectionResetError):
+                pass  # the download was cancelled
+            except Exception:
+                traceback.print_exc()
 
         def _json(self, status, data):
             self._send(status, 'application/json; charset=utf-8',
@@ -454,6 +479,8 @@ def make_handler(studio):
                         return self._json(500, {'error': f'{type(error).__name__}: {error}'})
                     if isinstance(result, tuple) and result[0] == 'stream':
                         return self._stream(result[1])
+                    if isinstance(result, tuple) and not isinstance(result[1], bytes):
+                        return self._send_parts(*result)
                     if isinstance(result, tuple):
                         return self._send(200, result[0], result[1], result[2])
                     return self._json(200, result)

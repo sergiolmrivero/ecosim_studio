@@ -76,6 +76,32 @@ class Spec:
         """(phase, action) in the order of events."""
         return [(p, a) for p in self.phases for a in p['actions']]
 
+    def records(self, agent_id):
+        """Code names of the values of the whole economy that an agent type calculates in an event."""
+        found = set()
+        for phase, action in self.actions():
+            equation = self.equations.get(action.get('ref')) if action['uses'] == 'equation' else None
+            output = equation and self.variables.get(equation['output']['variable'])
+            if not output or output['owner'] != 'model' or output['kind'] == 'parameter':
+                continue
+            actor = action.get('actor') or (phase['actors'][0] if len(phase['actors']) == 1 else None)
+            if phase['kind'] == 'agents' and agent_id in self.members(actor):
+                found.add(output['code_name'])
+        return found
+
+    def unit_value(self, holder, account):
+        """Where the value of one unit of a real asset is found: ('model', name), (holder, name) for an
+        own variable of the holder, or ((other owners), name, statistic); None without a unit value."""
+        if not account.get('unit_value'):
+            return None
+        owner, name = account['unit_value'].split('.')
+        if owner == 'model':
+            return owner, name
+        members = self.members(owner) or [owner]
+        if holder in members:
+            return holder, name
+        return tuple(members), name, account.get('unit_value_statistic', 'mean')
+
     def coded_equations(self):
         """Equations with a Python function. The steady state is solved from the specification."""
         return [e for e in self.data['equations'] if e['kind'] != 'steady_state']
@@ -265,6 +291,16 @@ def _references(spec):
         if account:
             need(account['instrument'] in spec.instruments, v['id'], account['instrument'])
             need(account.get('unit_value', v['id']) in variables, v['id'], account.get('unit_value'))
+            for holder in spec.members(v['owner']):
+                source = spec.unit_value(holder, account)
+                number = sum(spec.agents[o]['population']['value'] for o in source[0] if o in spec.agents) \
+                    if source and isinstance(source[0], tuple) else 1
+                if number > 1 and 'unit_value_statistic' not in account:
+                    findings.append(finding('ST-01', 'blocking', f'One unit of {v["id"]} is worth '
+                                            f'{account["unit_value"]}, but {number} economic agents have such a '
+                                            'value. The specification must say which one counts '
+                                            '(unit_value_statistic): the mean, the smallest or the largest',
+                                            [v['id']]))
     for e in spec.data['equations']:
         need(e['owner'] in owners, e['id'], f'the owner "{e["owner"]}"')
         need(e['output']['variable'] in variables, e['id'], f'the variable {e["output"]["variable"]}')

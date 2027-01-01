@@ -172,6 +172,11 @@ class Documents(Case):
         self.tex.write_text(text.replace('\\maketitle', '\\maketitle\n\\input{lost}'))
         self.assertEqual(codes(self.check(), 'blocking'), {'IN-01'})
 
+    def test_line_break_in_a_title_is_no_equation(self):
+        self.assertEqual(documents._equations(r'\title{A\\[4pt] B}', 'x.tex'), [])
+        found = documents._equations(r'\title{A\\[4pt] B} \[ a = b \]', 'x.tex')
+        self.assertEqual([e['content'] for e in found], ['a = b'])
+
     def test_damaged(self):
         """DOC-03: only the damaged equation has low confidence."""
         lines = self.tex.read_text().split('\n')
