@@ -37,6 +37,7 @@
   --syn-self: #b42324;
   --syn-decorator: #953800;
   --focus: #257de0;
+  --logo-filter: none;
   --font: system-ui, -apple-system, "Segoe UI", sans-serif;
   --mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
 }
@@ -64,6 +65,7 @@
     --accent: #338ced;
     --good-text: #53c556;
     --critical-text: #eb6263;
+    --logo-filter: brightness(1.9);  /* the dark blue is hard to see on black */
     --syn-keyword: #d08cf0;
     --syn-string: #8fd18f;
     --syn-doc: #8b949e;
@@ -98,6 +100,7 @@
   --accent: #338ced;
   --good-text: #53c556;
   --critical-text: #eb6263;
+  --logo-filter: brightness(1.9);
   --syn-keyword: #d08cf0;
   --syn-string: #8fd18f;
   --syn-doc: #8b949e;
@@ -129,6 +132,7 @@ code, pre, .mono { font-family: var(--mono); font-size: 12.5px; }
   border-bottom: 1px solid var(--border); position: sticky; top: 0; z-index: 5;
 }
 .brand { font-weight: 650; font-size: 16px; margin-right: 8px; white-space: nowrap; flex-shrink: 0; }
+.brand img { display: block; filter: var(--logo-filter); }
 .project-picker { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
 .project-picker select { max-width: 260px; }
 .label { color: var(--text-secondary); font-size: 12px; }
