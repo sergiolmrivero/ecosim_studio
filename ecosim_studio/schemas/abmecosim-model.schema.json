@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://ecosimstudio.local/schemas/abmecosim-model.schema.json",
-  "title": "model.json as EcoSimStudio generates it (dict format of ABMEcoSim 0.3.0)",
+  "title": "model.json as EcoSimStudio generates it (dict format of ABMEcoSim)",
   "description": "Stricter than the framework: only the dict format is accepted, and unknown keys are errors except inside schedule.",
   "type": "object",
   "required": ["simulation_name", "model_name", "simulation_parameters", "schedule", "spaces", "agents"],
@@ -10,7 +10,7 @@
     "simulation_name": {"type": "string", "pattern": "^[A-Za-z0-9_-]+$"},
     "model_name": {"type": "string"},
     "simulation_parameters": {"type": "object", "additionalProperties": false, "properties": {"parallel_runs": {"type": "integer", "minimum": 1}, "seed": {"type": "integer", "minimum": 0}}},
-    "schedule": {"type": "object", "minProperties": 1, "maxProperties": 1, "additionalProperties": {"type": "object", "required": ["schedule_type"], "properties": {"schedule_type": {"enum": ["MixedSchedule", "EventSchedule"]}}}},
+    "schedule": {"type": "object", "minProperties": 1, "maxProperties": 1, "additionalProperties": {"type": "object", "required": ["schedule_type"], "properties": {"schedule_type": {"enum": ["MixedSchedule", "EventSchedule", "PhaseSchedule"]}}}},
     "spaces": {"type": "object", "minProperties": 1, "additionalProperties": {"type": "object", "required": ["space_type", "has_observer"], "additionalProperties": false, "properties": {"space_type": {"$ref": "common.schema.json#/$defs/class_name"}, "has_observer": {"type": "boolean"}}}},
     "agents": {"type": "object", "minProperties": 1, "additionalProperties": {
       "type": "object", "required": ["agent_type", "agent_spaces", "no_of_agents", "has_observer"], "additionalProperties": false,

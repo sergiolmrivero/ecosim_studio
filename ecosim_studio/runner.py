@@ -26,6 +26,8 @@ import time
 import traceback
 from pathlib import Path
 
+from .project import set_length
+
 
 def write_status(exec_dir, **status):
     path = exec_dir / 'status.json'
@@ -80,9 +82,7 @@ def selected_scenarios(exec_dir, scenarios_path, args):
     if args.scenario:
         data['scenarios'] = {args.scenario: data['scenarios'][args.scenario]}
     for scenario in data['scenarios'].values():
-        parameters = scenario['scenario_parameters']
-        parameters['no_of_runs'] = args.runs or parameters['no_of_runs']
-        parameters['no_of_steps'] = args.periods or parameters['no_of_steps']
+        set_length(scenario, args.runs, args.periods)
     path = exec_dir / 'scenarios_resolved.json'
     path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding='utf-8')
     return path
@@ -117,6 +117,9 @@ def main(argv=None):
         from .migrate import block_old_framework
         block_old_framework()
         import ABMEcoSim
+        if not hasattr(ABMEcoSim, 'PhaseSchedule') and 'PhaseSchedule' in \
+                model_path.read_text(encoding='utf-8'):
+            raise RuntimeError('This model needs a newer version of ABMEcoSim (0.4.0 or later)')
 
         config_file = project / 'config.json'
         config = (json.loads(config_file.read_text(encoding='utf-8'))

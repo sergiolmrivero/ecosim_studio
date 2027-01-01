@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://ecosimstudio.local/schemas/abmecosim-scenarios.schema.json",
-  "title": "scenarios.json as EcoSimStudio generates it (dict format of ABMEcoSim 0.3.0)",
+  "title": "scenarios.json as EcoSimStudio generates it (dict format of ABMEcoSim)",
   "description": "Stricter than the framework: a var_dist must be a description. The string form, which the framework runs with eval, is an error.",
   "type": "object",
   "required": ["scenarios"],
@@ -12,8 +12,10 @@
       "properties": {
         "scenario_type": {"const": "Scenario"},
         "scenario_parameters": {"type": "object", "required": ["no_of_runs", "no_of_steps", "step_unit", "step_interval", "reset_each_run", "reset_spaces_each_run"],
-          "properties": {"no_of_runs": {"type": "integer", "minimum": 1}, "no_of_steps": {"type": "integer", "minimum": 1}, "step_unit": {"const": "step"}, "step_interval": {"const": 1}, "reset_each_run": {"const": true}, "reset_spaces_each_run": {"const": true}},
+          "properties": {"no_of_runs": {"type": "integer", "minimum": 1}, "no_of_steps": {"type": "integer", "minimum": 1}, "step_unit": {"const": "step"}, "step_interval": {"const": 1}, "reset_each_run": {"const": true}, "reset_spaces_each_run": {"const": true}, "reset_scenario_each_run": {"type": "boolean"}, "common_random_numbers": {"type": "boolean"}},
           "additionalProperties": {"type": ["number", "string", "boolean"]}},
+        "changes": {"type": "array", "items": {"type": "object", "required": ["step", "variable", "value"], "additionalProperties": false,
+          "properties": {"step": {"type": "integer", "minimum": 0}, "agents": {"type": "string"}, "space": {"type": "string"}, "variable": {"type": "string"}, "value": {"type": ["number", "string", "boolean"]}}}},
         "scenario_variables": {"$ref": "#/$defs/entities"},
         "spaces_init": {"$ref": "#/$defs/entities"},
         "agents_init": {"allOf": [{"$ref": "#/$defs/entities"}, {"minProperties": 1, "additionalProperties": {"minProperties": 1}}]}
@@ -23,8 +25,8 @@
     "entities": {"type": "object", "additionalProperties": {"type": "object", "propertyNames": {"pattern": "^[A-Za-z_][A-Za-z0-9_]*$"}, "additionalProperties": {"$ref": "#/$defs/variable"}}},
     "variable": {
       "oneOf": [
-        {"type": "object", "required": ["var_type", "var_value"], "additionalProperties": false, "properties": {"var_type": {"const": "deterministic"}, "var_value": {"type": ["number", "string", "boolean"]}, "observed": {"type": "boolean"}, "description": {"type": "string"}}},
-        {"type": "object", "required": ["var_type", "var_dist"], "additionalProperties": false, "properties": {"var_type": {"const": "stochastic"}, "var_dist": {"$ref": "common.schema.json#/$defs/distribution"}, "observed": {"type": "boolean"}, "description": {"type": "string"}}}
+        {"type": "object", "required": ["var_type", "var_value"], "additionalProperties": false, "properties": {"var_type": {"const": "deterministic"}, "var_value": {"type": ["number", "string", "boolean"]}, "observed": {"type": "boolean"}, "history": {"type": "integer", "minimum": 1}, "description": {"type": "string"}}},
+        {"type": "object", "required": ["var_type", "var_dist"], "additionalProperties": false, "properties": {"var_type": {"const": "stochastic"}, "var_dist": {"$ref": "common.schema.json#/$defs/distribution"}, "observed": {"type": "boolean"}, "history": {"type": "integer", "minimum": 1}, "description": {"type": "string"}}}
       ]
     }
   }

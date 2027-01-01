@@ -101,10 +101,11 @@ class ValuesOfTheEconomy(Case):
         box = Toolbox(self.model())
         status, _ = self.simulate(box, runs=2)
         self.assertEqual(status['state'], 'done', status['findings'])
-        # without the list of results the second run notices what the first one left
-        path = box.root / generate.MODEL_DATA
-        path.write_text(path.read_text().replace("RESULTS = ['activity']", 'RESULTS = []'))
-        with mock.patch.object(validation, 'check_code', lambda *_: []):  # it refuses a changed fixed part
+        # without this option the second run notices what the first one left
+        path = box.root / generate.CONFIG_FILES[1]
+        path.write_text(path.read_text().replace('"reset_scenario_each_run": true',
+                                                 '"reset_scenario_each_run": false'))
+        with mock.patch.object(validation, 'check_configuration', lambda *_: []):  # it refuses a changed file
             self.assertIn('left over', str(self.simulate(box, runs=2)[0]['findings']))
 
     def test_recorded_in_the_results(self):

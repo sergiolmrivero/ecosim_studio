@@ -23,7 +23,7 @@ The program has already written the configuration, the accounting, the general m
 | `agents/...` | `generate-agents` |
 | `spaces/...` | `generate-markets` |
 
-Keep names, arguments and docstrings of the skeleton. The fixed parts (`spaces/ledger.py`, `spaces/market.py`, `spaces/matching.py`, `spaces/national_accounts.py`, `agents/model_agent.py`, `agents/sequencer.py`, `utils/`, `tests/test_equations.py`, `__init__.py`) are refused by the hook. If one of them seems wrong, report a finding.
+Keep names, arguments and docstrings of the skeleton. The fixed parts (`spaces/ledger.py`, `spaces/market.py`, `spaces/matching.py`, `spaces/national_accounts.py`, `agents/model_agent.py`, `utils/`, `tests/test_equations.py`, `__init__.py`) are refused by the hook. If one of them seems wrong, report a finding.
 
 After a change of the specification the job lists only what depends on it, and names the changed items:
 

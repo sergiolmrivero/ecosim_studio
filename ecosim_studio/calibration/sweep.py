@@ -14,7 +14,7 @@ import math
 from pathlib import Path
 
 from .. import generate
-from ..project import (ProjectError, approved, blocking, digest, finding, read_json, write_json)
+from ..project import (ProjectError, approved, blocking, digest, finding, read_json, set_length, write_json)
 from ..spec import Spec
 
 SWEEPS = 'calibration/sweeps'
@@ -179,12 +179,12 @@ def plan(root, request, spec):
     base = existing['scenarios'].get(request['scenario'])
     if base is None:
         return [], {}, [finding('ST-01', 'blocking', f'There is no scenario {request["scenario"]}')]
+    itself = next((s for s in spec.data['scenarios'] if s['id'] == request['scenario']), {})
     names, findings = [p['variable'] for p in part['parameters']], []
     present = {n: _present(spec, base, spec.variables[n]) for n in names}
     for name in names:
         variable = spec.variables[name]
-        owner, code = name.split('.')
-        if any(k.startswith(f'{generate.CHANGE}{owner}__{code}__') for k in base['scenario_parameters']):
+        if any(c['variable'] == name and generate.during_run(c) for c in itself.get('changes', [])):
             findings.append(finding('ST-01', 'blocking', f'The scenario {request["scenario"]} itself changes '
                                     f'"{variable["description"]}" during the run. Choose another scenario', [name]))
         if present[name] is None and len(names) > 1 and part.get('design', 'one_at_a_time') == 'one_at_a_time':
@@ -222,14 +222,15 @@ def plan(root, request, spec):
                     about.append(finding('CA-03', 'blocking', f'{variable["description"]} must be a whole number',
                                          [name]))
             for block in _blocks(spec, scenario, variable):
-                block[variable['code_name']] = generate.variable_json(variable, value)
+                kept = {k: n for k, n in block[variable['code_name']].items() if k == 'history'}
+                block[variable['code_name']] = {**generate.variable_json(variable, value), **kept}
         about += initial_balance(spec, {n: v.get('value') for n, v in sources.items()})
         text = ', '.join(f'{spec.variables[n]["symbol"]} = {v:g}' for n, v in point.items())
         for f in about:
             f = {**f, 'message': f'{text}: {f["message"]}'}
             if f not in findings:
                 findings.append(f)
-        scenario['scenario_parameters'].update(no_of_runs=part['runs_per_point'], no_of_steps=periods)
+        set_length(scenario, part['runs_per_point'], periods)
         scenarios[f'point_{number}'] = scenario
     return points, {'scenarios': scenarios}, findings
 

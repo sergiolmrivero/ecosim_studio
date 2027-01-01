@@ -1,14 +1,15 @@
 """Base class of the economic agents of this model (template)."""
-from ABMEcoSim import EventAgent
+from ABMEcoSim import PhasedAgent
 
 from utils.model_object import ModelObject
 
 
-class ModelAgent(ModelObject, EventAgent):
-    """An economic agent. It acts in the phases of a period (agents/sequencer.py)."""
+class ModelAgent(ModelObject, PhasedAgent):
+    """An economic agent. It acts in the phases of a period (``schedule`` in model.json).
 
-    def step(self):
-        """Empty: the sequencer calls the phases."""
+    The framework calls the method named like the phase. ``start_run``, ``past``,
+    ``past_values`` and ``remember`` come from the framework too.
+    """
 
     def open_balances(self):
         """Own stocks of money, deposits or loans at the start, if they differ between agents.
