@@ -51,7 +51,7 @@ class Forms(FormCase):
                   (('scenarios', 'baseline', *markup, 'var_value'), 0.2),
                   (('scenarios', 'higher_markup', *sales, 'var_value'), 17.0),
                   (('scenarios', 'higher_markup', 'scenario_parameters', 'no_of_runs'), 4),
-                  (('scenarios', 'higher_markup', 'scenario_parameters', 'change__model__markup__20'), 0.4))
+                  (('scenarios', 'higher_markup', 'changes', 0, 'value'), 0.4))
         saved = spec.load(root)
         self.assertEqual(spec.Spec(saved).variables['model.markup']['initial']['value'], 0.2)
         self.assertEqual(spec.Spec(saved).variables['firm.sales']['initial']['value'], 18.0)

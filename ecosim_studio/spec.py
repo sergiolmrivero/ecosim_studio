@@ -14,8 +14,8 @@ SWITCHING_PRICES = ('new_price', 'old_price')  # inputs that the market fills in
 HAND = 1e-5  # relative tolerance for values calculated by hand
 # names that the framework or the templates use for something else
 RESERVED = {'name', 'type', 'role', 'simulation', 'model', 'spaces', 'agents', 'alive', 'step',
-            'update', 'schedule', 'now', 'rng', 'my_step', 'economy', 'ledger', 'past', 'remember', 'market',
-            'members', 'total', 'traded', 'grants', 'start_run', 'end_period', 'active_scenario', 'bank',
+            'update', 'schedule', 'now', 'rng', 'my_step', 'economy', 'ledger', 'past', 'past_values', 'remember', 'market',
+            'members', 'total', 'traded', 'grants', 'prepare_run', 'start_run', 'end_period', 'active_scenario', 'bank',
             'parameters', 'variables', 'trade', 'price_rule', 'rules', 'demands', 'offers',
             'traded_quantity', 'unmet_demand', 'unsold_supply', 'get_attribute', 'actions',
             'no_of_runs', 'no_of_steps', 'scenario_vars', 'run_phase', 'on_start', 'enter', 'exit'}
@@ -368,6 +368,11 @@ def _references(spec):
     for s in spec.data['scenarios']:
         for change in s.get('changes', []):
             need(change['variable'] in variables, s['id'], change['variable'])
+            if change.get('from_period', 0) >= s['periods']:
+                findings.append(finding('ST-01', 'blocking', f'{s["id"]}: the change of '
+                                        f'{change["variable"]} in period {change["from_period"]} has no '
+                                        f'effect, because the scenario has {s["periods"]} periods',
+                                        [s['id']]))
     issues = {i['id'] for i in spec.data['issues']}
     for part in ('agents', 'variables', 'equations', 'markets', 'transactions', 'phases'):
         for item in spec.data[part]:

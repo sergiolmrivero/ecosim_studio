@@ -7,7 +7,7 @@ payments that could explain it; the model continues, so that all gaps are seen.
 import csv
 from pathlib import Path
 
-from ABMEcoSim import Space
+from ABMEcoSim import PhasedSpace
 
 from spaces.bankruptcy import Bankruptcies
 from spaces.ledger import Ledger
@@ -17,10 +17,14 @@ from utils.model_object import ModelObject
 TOLERANCE = 1e-9  # share of the sum of all entries of the balance sheet
 
 
-class NationalAccounts(ModelObject, Space):
+class NationalAccounts(ModelObject, PhasedSpace):
 
-    def open_books(self, agents):
-        """A new ledger, and the opening balances of the agents that have their own."""
+    def prepare_run(self):
+        """A new ledger, and the opening balances of the agents that have their own.
+
+        The framework calls this before any ``start_run``.
+        """
+        agents = list(self.simulation.agents.values())
         self.ledger_book = self._new_book = Ledger(self.simulation)
         self.ledger_book.start_opening()
         for agent in agents:
@@ -45,7 +49,7 @@ class NationalAccounts(ModelObject, Space):
 
     def run_phase(self, phase):
         """An event of the kind 'accounting': bankruptcies of its actors."""
-        self.bankruptcies.run(next(p['actors'] for p in model_data.PHASES if p['id'] == phase))
+        self.bankruptcies.run(model_data.ACCOUNTING_PHASES[phase])
 
     # present values of one agent -------------------------------------------
 

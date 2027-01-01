@@ -1,11 +1,11 @@
 ---
 name: abmecosim-reference
-description: Reference for the ABMEcoSim framework 0.3.0 - file formats of config.json, model.json and scenarios.json, base classes, EventSchedule, random numbers, output files, and pitfalls that fail silently. Use before writing or debugging any file that the framework reads or any class that it creates.
+description: Reference for the ABMEcoSim framework - file formats of config.json, model.json and scenarios.json, base classes, PhaseSchedule, random numbers, output files, and pitfalls that fail silently. Use before writing or debugging any file that the framework reads or any class that it creates.
 ---
 
 # ABMEcoSim reference
 
-Applies to ABMEcoSim 0.3.x. If another version is installed, stop and report it.
+Applies to ABMEcoSim 0.4.x. If another version is installed, stop and report it.
 
 ## Inputs
 
@@ -27,7 +27,7 @@ A question about the framework, or a file or class to be written.
 | Wrong name or parameters of a distribution | Variable is `None` | Use the table in file-formats |
 | `reset_each_run` missing | Run 2 continues from the end of run 1 | Always `true`, for spaces too |
 | State outside scenario variables (lists, contracts, partners) | Passes to the next run even with reset | Reset it in `start_run` |
-| Scenario variable changed during a run | The change stays in the next run: the framework resets agents and spaces, not scenario variables | The sequencer restores them |
+| Scenario variable changed during a run | The change stays in the next run | `reset_scenario_each_run: true`, which the program writes |
 | Several schedules | Only the last is used | Exactly one |
 | `seed` in `simulation_parameters` | Used if the caller gives no seed | Leave it out; pass the seed when starting |
 | `Simulation(...)` with default `clean_run` | Deletes earlier results in `runs/` | `clean_run=False` |

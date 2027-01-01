@@ -1,7 +1,7 @@
 """The general market (template). Specific markets are small subclasses."""
 from dataclasses import dataclass
 
-from ABMEcoSim import Space
+from ABMEcoSim import PhasedSpace
 
 from spaces.matching import RULES
 from utils import model_data
@@ -16,7 +16,7 @@ class Order:
     price: float | None = None
 
 
-class Market(ModelObject, Space):
+class Market(ModelObject, PhasedSpace):
     """Collects demands and offers, matches, settles, records and clears."""
 
     market_id = None  # set by the subclass

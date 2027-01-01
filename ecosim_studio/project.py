@@ -79,6 +79,17 @@ def backup(root, relative, kind):
         shutil.copy2(source, target)
 
 
+def set_length(scenario, runs=None, periods=None):
+    """Other runs and periods for a scenario of scenarios.json. The framework refuses a change
+    of a value after the last period, so a shorter scenario leaves it out."""
+    parameters = scenario['scenario_parameters']
+    parameters['no_of_runs'] = runs or parameters['no_of_runs']
+    if periods:
+        parameters['no_of_steps'] = periods
+        if 'changes' in scenario:
+            scenario['changes'] = [c for c in scenario['changes'] if c['step'] < periods]
+
+
 def is_spec_project(root):
     root = Path(root)
     return (root / SPEC).is_file() or (root / STATE).is_dir()

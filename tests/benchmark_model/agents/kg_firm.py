@@ -40,7 +40,7 @@ class CapitalFirm(ModelAgent):
             self.past('expected_wage'), economy.expectation_weight, self.past('average_wage'))
         self.markup = equations.markup(
             self.past('inventories'), economy.inventory_ratio, self.past('sales'), self.past('markup'),
-            abs(self.simulation.random.gauss(0, economy.fn_spread)))
+            min(abs(self.simulation.random.gauss(0, economy.fn_spread)), 0.9))
         self.price = equations.price(self.markup, self.expected_wage, economy.labor_productivity)
 
     def capital_market_opens(self):

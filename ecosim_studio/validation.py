@@ -51,6 +51,9 @@ def check_configuration(root, spec=None):
         for name in model[part].keys() - wanted[part].keys():
             findings.append(finding('ST-03', 'blocking', f'{name} is in model.json, but not in the '
                                     'specification'))
+    if model['schedule'] != wanted['schedule']:
+        findings.append(finding('ST-10', 'blocking', 'The order of events in model.json differs from '
+                                'the specification', technical='schedule'))
     target, missing = generate.scenarios_json(spec, scenarios)
     for variable in missing:
         findings.append(finding('ST-03', 'blocking', f'{spec.variables[variable]["description"]} has '
@@ -99,7 +102,7 @@ def check_code(root, spec=None, paths=None):
             continue
         if path in fixed:
             if text != fixed[path]:
-                code = 'ST-10' if path in (generate.MODEL_DATA, 'agents/sequencer.py') else 'ST-09'
+                code = 'ST-10' if path == generate.MODEL_DATA else 'ST-09'
                 findings.append(finding(code, 'blocking', f'{path} is a fixed part of the model, but '
                                         'it differs from the specification or from its template',
                                         technical=path))
@@ -289,7 +292,7 @@ def _names_in_agent(spec, agent, path, tree):
     if cls is None:
         return []
     methods = {n.name for n in cls.body if isinstance(n, ast.FunctionDef)}
-    known = variables | methods | (RESERVED - {'model'}) | {'past_values'}
+    known = variables | methods | (RESERVED - {'model'})
 
     def unknown(name, options, node, whose):
         close = difflib.get_close_matches(name, options, 1)

@@ -1,8 +1,8 @@
-# Classes of ABMEcoSim 0.3.0
+# Classes of ABMEcoSim
 
 ## Agents
 
-- Base classes: `DiscreteEventAgent`, and `EventAgent`, which can also react to the start of a run (`on_start(now)`) and schedule events (`schedule_at`). Generated agents use `ModelAgent` (`agents/model_agent.py`), which is based on `EventAgent`.
+- Base class: `PhasedAgent`, whose methods the phases of `PhaseSchedule` call. Generated agents use `ModelAgent` (`agents/model_agent.py`), which is based on it.
 - If `__init__` is changed: signature `(simulation, scenario, agent_number, agent_def)`, and call the parent's first. Variables do not exist yet at this moment.
 
 | Member | Meaning |
@@ -18,24 +18,35 @@
 
 ## Spaces
 
-`Space` with `update()`; `self.agents` holds the agents in the space by name.
+`PhasedSpace` with `run_phase(phase)` and `update()`; `self.agents` holds the agents in the space by name.
 
-## EventSchedule and phases
+## PhaseSchedule
 
-Order of events: time, then priority (low first), then order of scheduling. The framework calls agents' `step()` at priority 0 and spaces' `update()` at 100. It records an agent directly after its `step()`, and a space after its `update()`.
+`schedule` in model.json lists the phases. In every period the framework goes through them in this order:
 
-`PeriodSequencer` (from a template) schedules in `on_start`, for each period `t` and phase `i`, one event at time `t` with priority `−1000 + i`. In a phase of agents it calls the method named like the phase for all members, in an order shuffled with `simulation.random`. In a phase of a market it calls the space's method.
+- **Phase of agents:** it calls the method named like the phase for all members of the types, in an order shuffled with `simulation.random`.
+- **Phase of a space:** it calls the space's `run_phase(phase)`. A `Market` lets both sides place their orders, then matches and settles.
+
+After the last phase come `end_period()` of spaces and agents, the recording of the past values, the observation of the agents, and at last `update()` and the observation of the spaces.
 
 Consequences:
 
-- `self.schedule_at(time, action, *args)` passes the agent as an additional first argument, unless `action` is a method of this agent. Use the sequencer's own methods as actions, not built-in or lambda functions.
 - Behavior belongs in phase methods. `step()` stays empty.
 - Agents are recorded after all phases, so observed values are those at the end of the period.
 - Closing of the accounts is in `NationalAccounts.update()`.
+- Changes of values (`changes` of the scenario) happen before the first phase of their period.
 
 ## Start of a run
 
-The framework draws all variables again, then calls `on_start`. In a generated model the sequencer uses it to call `start_run()` of every agent and space. Reset there everything that is not a scenario variable, and call `super().start_run()` first.
+The framework draws all variables again. Then it calls, for every space and agent:
+
+1. `prepare_run()`: the national accounts open the books, and call `open_balances()` of the agents. Past values do not exist yet.
+2. The past of every variable with `history` is filled with its starting value.
+3. `start_run()`: reset there everything that is not a scenario variable, and call `super().start_run()` first. `self.remember('price', [1.0, 0.98])` gives a past that differs from the starting value, the latest first; it needs exactly as many values as the `history`.
+
+## Past values
+
+`self.past(name, lag)` and `self.past_values(name, window)` read variables with `history` in scenarios.json. A longer lag than the `history` is an error.
 
 ## Random numbers
 

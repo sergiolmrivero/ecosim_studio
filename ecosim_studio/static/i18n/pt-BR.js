@@ -206,6 +206,8 @@
     "Add parameter": "Adicionar parâmetro",
     "Other parameters": "Outros parâmetros",
     "Scenario parameters": "Parâmetros do cenário",
+    "Changes during the run": "Mudanças durante a execução",
+    "From period": "A partir do período",
     "Reset agents on each replica": "Reiniciar os agentes em cada réplica",
     "Period unit": "Unidade do período",
     "Period interval": "Intervalo do período",
@@ -1410,6 +1412,13 @@
     "This run has no accounting tables": "Esta execução não tem tabelas contábeis",
     "{} does not exist yet": "{0} ainda não existe",
     "{} is missing in model.json": "Falta {0} em model.json",
+    "{} from period {}": "{0} a partir do período {1}",
+    "This model needs a newer version of ABMEcoSim (0.4.0 or later)":
+      "Este modelo precisa de uma versão mais nova do ABMEcoSim (0.4.0 ou posterior)",
+    "The order of events in model.json differs from the specification":
+      "A ordem dos eventos em model.json difere da especificação",
+    "{}: the change of {} in period {} has no effect, because the scenario has {} periods":
+      "{0}: a mudança de {1} no período {2} não tem efeito, porque o cenário tem {3} períodos",
     "{}: the specification says {}, model.json says {}":
       "{0}: a especificação diz {1}, model.json diz {2}",
     "{} is in model.json, but not in the specification":

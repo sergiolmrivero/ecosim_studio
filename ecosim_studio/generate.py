@@ -23,7 +23,7 @@ MODEL_DATA = 'utils/model_data.py'
 MANIFEST = f'{STATE}/manifest.json'
 BASE = f'{STATE}/base'           # what the program or an agent last wrote
 CONFIG_FILES = ('models/model.json', 'scenarios/scenarios.json')
-CHANGE = 'change__'
+REMOVED = ('agents/sequencer.py',)  # fixed parts of earlier versions; now PhaseSchedule of the framework
 # observed variables that the templates calculate
 MARKET_VARIABLES = {'traded_quantity': 'Quantity traded', 'unmet_demand': 'Demand not satisfied',
                     'unsold_supply': 'Supply not sold'}
@@ -59,14 +59,24 @@ def model_json(spec):
         agents[a['prefix']] = {'agent_type': a['class_name'],
                                'agent_spaces': {**places, 'National_Accounts': True},
                                'no_of_agents': a['population']['value'], 'has_observer': observed}
-    agents['SEQ'] = {'agent_type': 'PeriodSequencer', 'agent_spaces': {}, 'no_of_agents': 1,
-                     'has_observer': False}
     return {'simulation_name': spec.data['metadata']['model_id'],
             'model_name': spec.data['metadata']['name'], 'simulation_parameters': {},
-            'schedule': {'Period': {'schedule_type': 'EventSchedule', 'ticks': True,
-                                    'sampling': True, 'tie_break': 'fifo',
-                                    'execution': 'serial'}},
+            'schedule': {'Period': {'schedule_type': 'PhaseSchedule', 'phase_log': True,
+                                    'phases': [_phase_json(spec, p) for p in spec.phases]}},
             'spaces': spaces, 'agents': agents}
+
+
+def _phase_json(spec, phase):
+    """One phase of a period: the agents that act, in random order, or the space."""
+    if phase['kind'] == 'agents':
+        return {'id': phase['id'], 'agents': list(dict.fromkeys(
+            spec.agents[a]['class_name'] for a in _actors(spec, phase)))}
+    return {'id': phase['id'], 'space': spec.markets[phase['actors'][0]]['space_name']
+            if phase['kind'] == 'market' else 'National_Accounts'}
+
+
+def _actors(spec, phase):
+    return [m for a in phase['actors'] for m in (spec.members(a) or [a])]
 
 
 def keep_base(root):
@@ -87,21 +97,37 @@ def variable_json(variable, initial):
     return {'var_type': 'deterministic', 'var_value': value, **more}
 
 
+def during_run(change):
+    """Is a change of a scenario made during the run? The others are initial values."""
+    return bool(change.get('from_period')) and change['value']['type'] == 'constant'
+
+
+def changes_json(spec, change):
+    """Entries of ``changes`` in scenarios.json: one, or one for each type of a group."""
+    owner, name = change['variable'].split('.')
+    if owner == 'model':
+        places = [{}]
+    elif owner in spec.markets:
+        places = [{'space': spec.markets[owner]['space_name']}]
+    else:
+        places = [{'agents': spec.agents[a]['class_name']} for a in spec.members(owner)]
+    return [{'step': change['from_period'], **place, 'variable': name,
+             'value': change['value']['value']} for place in places]
+
+
 def scenarios_json(spec, existing=None):
     """(contents, ids of calibrated variables without a value)."""
-    scenarios, missing = {}, set()
+    scenarios, missing, lengths = {}, set(), spec.history()
     for s in spec.data['scenarios']:
         old = (existing or {}).get('scenarios', {}).get(s['id'], {})
         parameters = {'no_of_runs': s['runs'], 'no_of_steps': s['periods'], 'step_unit': 'step',
-                      'step_interval': 1, 'reset_each_run': True, 'reset_spaces_each_run': True}
-        now = {}
-        for change in s.get('changes', []):
-            if change.get('from_period') and change['value']['type'] == 'constant':
-                owner, name = change['variable'].split('.')
-                parameters[f'{CHANGE}{owner}__{name}__{change["from_period"]}'] = \
-                    change['value']['value']
-            else:
-                now[change['variable']] = change['value']
+                      'step_interval': 1, 'reset_each_run': True, 'reset_spaces_each_run': True,
+                      # values of the economy start again too, and run n of every scenario
+                      # draws the same random numbers
+                      'reset_scenario_each_run': True, 'common_random_numbers': True}
+        now = {c['variable']: c['value'] for c in s.get('changes', []) if not during_run(c)}
+        later = [entry for c in s.get('changes', []) if during_run(c)
+                 for entry in changes_json(spec, c)]
 
         def block(variables, *place):
             entries = {}
@@ -114,6 +140,9 @@ def scenarios_json(spec, existing=None):
                     if not entry:
                         missing.add(v['id'])
                         continue
+                entry = {k: x for k, x in entry.items() if k != 'history'}
+                if v['id'] in lengths and v['owner'] != 'model':  # past values are of agents and markets
+                    entry['history'] = lengths[v['id']]
                 entries[v['code_name']] = entry
             return entries
 
@@ -122,10 +151,9 @@ def scenarios_json(spec, existing=None):
                         'description': text} for n, text in names.items()}
         agents = {a['class_name']: block(spec.variables_of(a['id']), 'agents_init', a['class_name'])
                   for a in spec.data['agents']}
-        agents['PeriodSequencer'] = {'phase_count': {
-            'var_type': 'deterministic', 'var_value': len(spec.phases), 'observed': False}}
         scenarios[s['id']] = {
             'scenario_type': 'Scenario', 'scenario_parameters': parameters,
+            **({'changes': later} if later else {}),
             'scenario_variables': {'Scenario': block(spec.variables_of('model'),
                                                      'scenario_variables', 'Scenario')},
             'spaces_init': {
@@ -184,29 +212,16 @@ def model_data(spec):
                     units[account['instrument']][a['class_name']] = spec.unit_value(a['id'], account)
         if accounts:
             stocks[a['class_name']] = accounts
-    history = {}
-    lengths = spec.history()
-    classes = {a['id']: a['class_name'] for a in spec.data['agents']}
-    for owner, name in {**classes, **{m['id']: m['class_name'] for m in spec.data['markets']}}.items():
-        kept = {v['code_name']: lengths[v['id']] for v in spec.variables_of(owner)
-                if v['id'] in lengths}
-        if kept:
-            history[name] = kept
     rows = {}
     for t in spec.data['transactions']:
         if t.get('kind', 'payment') != 'payment':
             continue  # loans and losses are no payments
         rows.setdefault(t['flow_row'], t['label'] if t['flow_row'] not in rows else None)
     return {
-        'PHASES': [{'id': p['id'], 'kind': p['kind'],
-                    'actors': [m for a in p['actors'] for m in (spec.members(a) or [a])]}
-                   for p in spec.phases],
-        'CLASSES': classes,
-        'HISTORY': history,
-        # values of the whole economy that equations determine: they start again in every run
-        'RESULTS': sorted({v['code_name'] for e in spec.coded_equations()
-                           for v in [spec.variables[e['output']['variable']]]
-                           if v['owner'] == 'model' and v['kind'] != 'parameter'}),
+        'CLASSES': {a['id']: a['class_name'] for a in spec.data['agents']},
+        # events of the national accounts: whose bankruptcies they carry out
+        'ACCOUNTING_PHASES': {p['id']: _actors(spec, p) for p in spec.phases
+                              if p['kind'] == 'accounting'},
         **({'RECORDED': [v['code_name'] for v in spec.recorded()]} if spec.recorded() else {}),
         'SECTORS': {a['class_name']: a['sector'] for a in spec.data['agents']},
         'SECTOR_ORDER': list(dict.fromkeys(a['sector'] for a in spec.data['agents'])),
@@ -380,8 +395,7 @@ def skeletons(spec):
     files['agents/__init__.py'] = (
         '"""Agent classes, found by the framework by their names."""\n'
         + '\n'.join(f'from agents.{m} import {c}' for c, m in classes.items())
-        + '\nfrom agents.sequencer import PeriodSequencer\n\n__all__ = '
-        + repr([*classes, 'PeriodSequencer']) + '\n')
+        + f'\n\n__all__ = {list(classes)!r}\n')
     for m in spec.data['markets']:
         files[f'spaces/{m["id"]}.py'] = (
             f'"""{m["space_name"]}: market for {m["good"]}."""\nfrom spaces.market import Market\n\n\n'
@@ -460,7 +474,7 @@ Generated by EcoSimStudio {__version__} from the specification `docs/model_spec.
 ## Running
 
 ```bash
-pip install "ABMEcoSim>=0.3.0,<0.4"
+pip install "ABMEcoSim>=0.4.0,<0.5"
 python {meta["model_id"]}.py 1        # 1 is the seed of the random numbers
 python -m unittest discover -s tests
 ```
@@ -584,6 +598,11 @@ def write_skeleton(root):
         manifest[path] = {'path': path, 'written_by': by, 'written': digest(source),
                           'units': manifest.get(path, {}).get('units', [])}
 
+    for path in REMOVED:
+        if (root / path).is_file():
+            backup(root, path, 'template')
+            (root / path).unlink()
+            written.append(path)
     for path, source in fixed_files(spec).items():
         put(path, source, 'template')
     for path, source in {**skeletons(spec), 'README.md': readme(spec),

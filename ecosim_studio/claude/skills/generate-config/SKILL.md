@@ -15,7 +15,7 @@ The **program** writes these files in the step "Generate the configuration". No 
 
 ## What the program does
 
-1. **model.json:** one entry per agent type and market, with the population. An agent is in the spaces of its markets and in `National_Accounts`. The sequencer `SEQ` runs the phases.
+1. **model.json:** one entry per agent type and market, with the population. An agent is in the spaces of its markets and in `National_Accounts`. `schedule` lists the phases of a period in their order (`PhaseSchedule`): the agent types that act, or the market.
 2. **scenarios.json:** each scenario holds *all* variables:
 
    | Owner in the specification | Place |
@@ -29,8 +29,9 @@ The **program** writes these files in the step "Generate the configuration". No 
 
 3. Initial values: `constant` and `computed` become `deterministic`; `distribution` becomes `stochastic`.
 4. `calibrated`: the value in an existing file is kept. Without one, the variable is listed as missing and the calibrate step asks for it. **Never invent a number.**
-5. `changes` of a scenario are applied to its full set of values. A change with `from_period` becomes a parameter `change__<owner>__<name>__<period>`, which the sequencer applies in that period.
-6. Entries that a user added are kept if they do not contradict the specification.
+5. `changes` of a scenario are applied to its full set of values. A change with `from_period` becomes an entry of `changes` in the scenario, `{"step": 20, "variable": "markup", "value": 0.3}`, with `agents` or `space` if it does not belong to the economy. The framework applies it before the first event of that period.
+6. A variable of an agent type or market that is needed with a lag gets `history`, the number of past values the framework keeps.
+7. Entries that a user added are kept if they do not contradict the specification.
 
 ## Procedure for a finding
 

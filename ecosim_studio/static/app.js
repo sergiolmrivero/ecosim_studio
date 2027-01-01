@@ -528,7 +528,7 @@
           if (!name || (name !== key && name in obj)) { e.target.classList.add('invalid'); return; }
           onChange(renameKey(obj, key, name), true);
         } } })),
-        h('td', { 'data-value': key.startsWith('change__') }, h('input', { value: showValue(value), 'aria-label': say`Value of ${key}`, on: { input: (e) => {
+        h('td', {}, h('input', { value: showValue(value), 'aria-label': say`Value of ${key}`, on: { input: (e) => {
           obj[key] = parseValue(e.target.value); onChange(obj, false);
         } } })),
         h('td', {}, h('button', { class: 'btn ghost small danger', type: 'button', text: say('Remove'), on: { click: () => {
@@ -625,7 +625,7 @@
           m.agents = renameKey(m.agents, prefix, n); rerender();
         } } })),
         h('td', {}, h('input', { value: def.agent_type || prefix, 'aria-label': say('Agent class'), on: { input: (e) => { def.agent_type = e.target.value.trim(); dirty(); } } })),
-        h('td', { style: 'width:110px', 'data-value': prefix !== 'SEQ' }, h('input', { type: 'number', min: 0, step: 1, value: def.no_of_agents, 'aria-label': say('Number of agents'),
+        h('td', { style: 'width:110px', 'data-value': true }, h('input', { type: 'number', min: 0, step: 1, value: def.no_of_agents, 'aria-label': say('Number of agents'),
           on: { input: (e) => { def.no_of_agents = parseInt(e.target.value || '0', 10); dirty(); } } })),
         h('td', { class: 'col-narrow' }, h('input', { type: 'checkbox', checked: !!def.has_observer, 'aria-label': say('Has observer'),
           on: { change: (e) => { def.has_observer = e.target.checked; dirty(); } } })),
@@ -987,6 +987,16 @@
         Object.assign(params, obj);
         structural ? rerender() : markDirty('scen');
       }, { addLabel: say('Add parameter'), newKey: 'parameter' })));
+
+    if ((sc.changes || []).length) {
+      panel.appendChild(h('div', { class: 'card' }, h('h3', {}, say('Changes during the run'), h('span', { class: 'muted small', text: 'changes' })),
+        h('table', { class: 'data' }, h('thead', {}, h('tr', {}, h('th', { text: say('Variable') }), h('th', { text: say('From period') }), h('th', { text: say('Value') }))),
+          h('tbody', {}, sc.changes.map((c) => h('tr', {},
+            h('td', { class: 'mono', text: [c.agents || c.space, c.variable].filter(Boolean).join('.') }), h('td', { text: String(c.step) }),
+            h('td', { 'data-value': true }, h('input', { value: showValue(c.value), 'aria-label': say`Value of ${c.variable}`, on: { input: (e) => {
+              c.value = parseValue(e.target.value); markDirty('scen');
+            } } }))))))));
+    }
 
     const sv = sc.scenario_variables || (sc.scenario_variables = {});
     if (!sv.Scenario) sv.Scenario = {};

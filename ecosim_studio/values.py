@@ -31,7 +31,10 @@ def _clean(relative, data):
 
 
 def differences(old, new, path=()):
-    """[(path, old, new)]; an entry of a variable is compared as a whole."""
+    """[(path, old, new)]; an entry of a variable is compared as a whole, and the changes during
+    a run one by one, if there are as many as before."""
+    if path[2:] == ('changes',) and isinstance(old, list) and isinstance(new, list) and len(old) == len(new):
+        return [d for n, pair in enumerate(zip(old, new)) for d in differences(*pair, (*path, n))]
     whole = any(isinstance(d, dict) and 'var_type' in d for d in (old, new))
     if isinstance(old, dict) and isinstance(new, dict) and not whole:
         return [d for key in [*old, *(k for k in new if k not in old)]
@@ -40,14 +43,22 @@ def differences(old, new, path=()):
 
 
 def _get(data, path):
-    for key in path:
-        data = data.get(key, {}) if isinstance(data, dict) else {}
-    return data
+    found = _get_or_missing(data, path)
+    return {} if found is MISSING else found
+
+
+def place_of(path, data):
+    """The place of a value in words; a change during a run is named by its variable and period."""
+    words = []
+    for n, key in enumerate(path):
+        entry = _get(data, path[:n + 1]) if isinstance(key, int) else None
+        words.append(f'{entry.get("variable")} from period {entry.get("step")}' if entry else str(key))
+    return ' > '.join(words)
 
 
 def _put(data, path, value):
     for key in path[:-1]:
-        data = data.setdefault(key, {})
+        data = data[key] if isinstance(data, list) else data.setdefault(key, {})
     if value is MISSING:
         data.pop(path[-1], None)
     else:
@@ -81,8 +92,7 @@ class _Change:
         """The baseline first: its values hold for the other scenarios."""
         return change[0][0] == 'scenarios' and change[0][1] != self.first
 
-    def apply(self, path, old, new):
-        place = ' > '.join(map(str, path))
+    def apply(self, path, old, new, place):
         if old is MISSING or new is MISSING:
             if path[0] == 'simulation_parameters' and path[1:] == ('parallel_runs',):
                 return self.direct.append((path, new))
@@ -93,6 +103,8 @@ class _Change:
             self.population(path[1], new)
         elif path[0] == 'scenarios' and path[2] == 'scenario_parameters':
             self.parameter(path[1], path[3], new, place)
+        elif path[0] == 'scenarios' and path[2] == 'changes' and path[4:] == ('value',):
+            self.during_run(path[1], path[3], new, place)
         elif path[0] == 'scenarios' and path[2:] in self.names:
             self.variable(path, self.names[path[2:]], old, new, place)
         else:
@@ -119,13 +131,16 @@ class _Change:
                 raise ProjectError('BAD_INPUT', f'The number of {kind} must be a whole number, at least 1')
             s[kind] = value
             return
-        if name.startswith(generate.CHANGE):
-            owner, code, period = name[len(generate.CHANGE):].split('__')
-            for change in s.get('changes', []):
-                if change['variable'] == f'{owner}.{code}' and str(change.get('from_period')) == period:
-                    change['value'] = {'type': 'constant', 'value': value}
-                    return
         raise ProjectError('BAD_INPUT', STRUCTURE.format(place=place))
+
+    def during_run(self, scenario, number, value, place):
+        """``number``: the place in ``changes`` of scenarios.json."""
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ProjectError('BAD_INPUT', f'{place} needs a number')
+        s = next(s for s in self.data['scenarios'] if s['id'] == scenario)
+        made = [c for c in s['changes'] if generate.during_run(c)
+                for _ in generate.changes_json(self.spec, c)]
+        made[number]['value'] = {'type': 'constant', 'value': value}
 
     def variable(self, path, name, old, new, place):
         v = self.spec.variables[name]
@@ -204,7 +219,7 @@ def save(root, relative, data, person=''):
     updated = copy.deepcopy(present)
     change = _Change(updated, person.strip())
     for path, before, after in sorted(found, key=change.order):
-        change.apply(path, before, after)
+        change.apply(path, before, after, place_of(path, old))
     problems = blocking(specification.check(updated))
     if problems:
         raise ProjectError('BAD_INPUT', f'This value cannot be used: {problems[0]["message"]}', problems)
@@ -219,7 +234,7 @@ def save(root, relative, data, person=''):
         if isinstance(after, dict) and 'var_type' in after and have.get('var_type') == after['var_type']:
             have, after = _source(have), _source(after)  # the form keeps an unused value or distribution
         if after is not MISSING and have != after:
-            raise ProjectError('BAD_INPUT', STRUCTURE.format(place=' > '.join(map(str, path))))
+            raise ProjectError('BAD_INPUT', STRUCTURE.format(place=place_of(path, old)))
     valid = workflow.finished(root)
     if change.direct:
         backup(root, relative, 'config')
@@ -230,7 +245,7 @@ def save(root, relative, data, person=''):
     if 'check' in valid:
         write_json(root / workflow.CHECKED, updated)
     workflow.still_valid(root, {'check', 'approve', 'generate_config'} & set(valid))
-    listed = [{'place': ' > '.join(map(str, p)), 'old': _shown(a), 'new': _shown(b)} for p, a, b in found]
+    listed = [{'place': place_of(p, old), 'old': _shown(a), 'new': _shown(b)} for p, a, b in found]
     _note(root, relative, listed, person)
     return listed
 
@@ -271,10 +286,10 @@ def drift(root):
                           'text': problem})
             continue
         for path, a, b in differences(base, disk):
-            found.append({'file': relative, 'path': list(path), 'place': ' > '.join(map(str, path)),
+            place = place_of(path, base)
+            found.append({'file': relative, 'path': list(path), 'place': place,
                           'known': _shown(a), 'found': _shown(b),
-                          'text': f'{relative}: {" > ".join(map(str, path))} was changed outside '
-                                  'EcoSimStudio'})
+                          'text': f'{relative}: {place} was changed outside EcoSimStudio'})
     return found
 
 
@@ -308,7 +323,9 @@ def resolve_drift(root, take, person):
 
 def _get_or_missing(data, path):
     for key in path:
-        if not isinstance(data, dict) or key not in data:
+        inside = key in data if isinstance(data, dict) else \
+            isinstance(data, list) and isinstance(key, int) and key < len(data)
+        if not inside:
             return MISSING
         data = data[key]
     return data
