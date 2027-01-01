@@ -14,5 +14,6 @@ dist/
 
 # editor tools
 .github/modernize/
-.vscode/
+.vscode/*
+!.vscode/launch.json
 .idea/

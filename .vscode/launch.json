@@ -1,0 +1,22 @@
+{
+    // Run and Debug (F5): starts the Studio and opens it in a tab of VS Code.
+    // The pattern reads the address that serve() prints (ecosim_studio/server.py).
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "EcoSimStudio (VS Code browser)",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}/run_studio.py",
+            "args": [],
+            "cwd": "${workspaceFolder}",
+            "console": "integratedTerminal",
+            "subProcess": false,
+            "serverReadyAction": {
+                "action": "openIntegratedBrowser",
+                "pattern": "EcoSimStudio at (https?://\\S+)",
+                "uriFormat": "%s"
+            }
+        }
+    ]
+}
