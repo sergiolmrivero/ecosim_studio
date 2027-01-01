@@ -23,7 +23,7 @@ class Household(ModelAgent):
         economy, labor = self.economy, self.market('labor_market')
         self.reservation_wage = equations.reservation_wage(
             sum(self.past_values('unemployed', 4)), self.past('reservation_wage'),
-            abs(self.simulation.random.gauss(0, economy.fn_spread)), labor.past('unemployment_rate'),
+            min(abs(self.simulation.random.gauss(0, economy.fn_spread)), 0.9), labor.past('unemployment_rate'),
             economy.unemployment_threshold)
         self.expected_price = equations.expected_price(
             self.past('expected_price'), economy.expectation_weight, self.past('price_paid'))

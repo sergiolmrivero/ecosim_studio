@@ -17,10 +17,12 @@ from test_steady_state import MISPRINTS
 
 
 def stressed(data):
-    """Prices, wages and rates jump far more than in the paper, and banks get nothing for the machines."""
+    """Prices, wages and rates jump far more than in the paper, and banks get nothing for the machines.
+
+    The agents use a draw of at most 0.9: one above 1 would make a wage or price negative."""
     data['scenarios'].append({
         **copy.deepcopy(data['scenarios'][1]), 'id': 'stress', 'name': 'Many bankruptcies', 'changes': [
-            {'variable': 'model.fn_spread', 'value': {'type': 'constant', 'value': 0.2}},
+            {'variable': 'model.fn_spread', 'value': {'type': 'constant', 'value': 0.3}},
             {'variable': 'model.haircut', 'value': {'type': 'constant', 'value': 0}}]})
 
 

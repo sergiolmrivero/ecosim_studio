@@ -28,10 +28,10 @@ class Bank(ModelAgent):
         self.liquidity_target = equations.liquidity_target(economy.min_liquidity, average('liquidity_ratio'))
         random = self.simulation.random
         self.loan_rate = equations.loan_rate(
-            self.capital_ratio, self.capital_target, average('loan_rate'), abs(random.gauss(0, economy.fn_spread)))
+            self.capital_ratio, self.capital_target, average('loan_rate'), min(abs(random.gauss(0, economy.fn_spread)), 0.9))
         self.deposit_rate = equations.deposit_rate(
             self.liquidity_ratio, self.liquidity_target, average('deposit_rate'),
-            abs(random.gauss(0, economy.fn_spread)), economy.advance_rate)
+            min(abs(random.gauss(0, economy.fn_spread)), 0.9), economy.advance_rate)
         self.lending_limit = equations.lending_limit(self.net_worth, economy.min_capital, self.past('loans'))
 
     def credit_market_opens(self):
