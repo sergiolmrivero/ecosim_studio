@@ -229,7 +229,9 @@ def check_payment(spec, transaction, result):
                     agents[label] = agent
                     return agent
                 payer, receiver = make(payer_id, 'payer'), make(receiver_id, 'receiver')
-                bank_ids = [i for e in transaction['effects'] if e['party'].endswith('_bank')
+                at_banks = [e for e in transaction['effects'] if e['party'].endswith('_bank')]
+                # a bank owes the deposits of its customers; its reserves are issued by others
+                bank_ids = [i for e in [e for e in at_banks if e['side'] == 'liability'] or at_banks
                             for i in spec.instruments[e['instrument']].get('issuers', [])]
                 if bank_ids:
                     payer.bank = make(bank_ids[0], 'payer_bank')
@@ -268,6 +270,10 @@ def check_payment(spec, transaction, result):
                                    * (1 if account.endswith('.asset') else -1) for account, variable
                                    in model_data.STOCKS.get(payer.type, {}).items() if spec.instruments[
                                        account.split('.')[0]]['kind'] == 'financial') + 10) < 1e-9
+                owed = model_data.STOCKS.get(payer.type, {}).get(
+                    f'{transaction["instrument"]}.liability')
+                if not paid and owed:  # an issuer that redeems another debt with its own money
+                    paid = abs(getattr(payer, owed) - before['payer'][owed] - 10) < 1e-9
                 problem = None
                 if gap:
                     instrument, amount = next(iter(gap.items()))
