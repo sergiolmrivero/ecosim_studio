@@ -71,7 +71,7 @@ def observable(spec, owner):
     found = {v['code_name']: v['description'] for v in spec.variables_of(owner) if v['observed']}
     if owner in spec.markets:
         found.update(generate.MARKET_VARIABLES)
-    return found if owner in spec.agents or owner in spec.markets else {}
+    return found if owner in ('model', *spec.agents, *spec.markets) else {}
 
 
 class ParameterSweep:
@@ -274,7 +274,7 @@ def choices(spec):
                        for v in spec.data['variables'] if v['kind'] == 'parameter'
                        and v['initial']['type'] != 'computed' and v['symbol'] not in sizes],
         'outcomes': [{'id': f'{owner}.{code}', 'owner': owner, 'description': text, 'agents': owner in spec.agents}
-                     for owner in (*spec.agents, *spec.markets) for code, text in observable(spec, owner).items()]}
+                     for owner in (*spec.agents, *spec.markets, 'model') for code, text in observable(spec, owner).items()]}
 
 
 def of_execution(root, execution):

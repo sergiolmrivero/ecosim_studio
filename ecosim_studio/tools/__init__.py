@@ -306,13 +306,13 @@ class Toolbox:
         return self.execution_dir(execution)
 
     def query_results(self, execution, owner, variables, statistic='mean', periods=None, runs=None):
-        """Values of an agent type or market: for each scenario, run and period."""
+        """Values of an agent type, a market or the economy ("model"): for each scenario, run and period."""
         folder = self._finished(execution)
         spec = self.spec()
         observer = dict(run_checks._owners(spec, run_checks.observers(folder))).get(owner)
         if observer is None:
             raise ProjectError('UNKNOWN_VARIABLE', f'There are no results for "{owner}". Available: '
-                               f'{", ".join([*spec.agents, *spec.markets])}')
+                               f'{", ".join([*spec.agents, *spec.markets, *(["model"] if spec.recorded() else [])])}')
         choices = [c for c in run_checks.columns_of(observer) if c not in run_checks.KEYS]
         for name in variables:
             if name not in choices:

@@ -5,6 +5,7 @@ finished run. Cycles are separated for each run, then the results are averaged.
 """
 import numpy as np
 
+from ..generate import ECONOMY
 from ..project import finding
 from . import runs
 
@@ -65,6 +66,11 @@ class Series:
         owner, name = variable.split('.')
         return [(self.frames[m], name) for m in (self.spec.members(owner) or [owner])
                 if m in self.frames and name in self.frames[m].columns]
+
+    def not_recorded(self, name):
+        """Variables of an indicator that the results do not have, e.g. those of an older run."""
+        entry = self.defined[name]
+        return [v for v in [*entry.get('variables', []), *entry.get('divided_by', [])] if not self._parts(v)]
 
     def _sum(self, variables, statistic):
         total = 0.0
@@ -153,17 +159,20 @@ def _wanted(spec):
     """{(kind, entity): variables} that the indicators and the unemployment rate need."""
     wanted = {}
     for owner, key in [*((a['id'], ('agent', a['class_name'])) for a in spec.data['agents']),
+                       ('model', ('space', ECONOMY)),
                        *((m['id'], ('space', m['space_name'])) for m in spec.data['markets'])]:
         owners = {owner, spec.agents.get(owner, {}).get('base')}
         names = {'unemployment_rate', *(name for i in spec.data.get('indicators', [])
                                         for v in [*i['variables'], *i.get('divided_by', [])]
                                         for place, name in [v.split('.')] if place in owners)}
         names &= {v['code_name'] for v in spec.variables_of(owner)}
-        if key[0] == 'space':
+        if owner in spec.markets:
             names |= {'traded_quantity', 'unsold_supply'}
         if names:
             wanted[key] = names
-    return wanted or {key: set()}  # at least one table shows the runs and periods
+    if not set(wanted) - {('space', ECONOMY)}:  # older runs do not have it; another table shows the periods
+        wanted[key if key[1] != ECONOMY else ('agent', spec.data['agents'][-1]['class_name'])] = set()
+    return wanted
 
 
 def facts(exec_dir, spec, scenario=None, burn_in=None):
@@ -185,8 +194,11 @@ def facts(exec_dir, spec, scenario=None, burn_in=None):
     def add(code, fact, target, needs, measure, passes, show='{:.2f}'.format):
         entry = {'code': code, 'fact': fact, 'target': target}
         missing = [n for n in needs if n not in series.defined]
+        absent = [v for n in needs if n not in missing for v in series.not_recorded(n)]
         if missing:
             entry.update(verdict=UNDEFINED, result='indicators missing: ' + ', '.join(missing))
+        elif absent:
+            entry.update(verdict=UNDEFINED, result='not recorded in this run: ' + ', '.join(dict.fromkeys(absent)))
         elif series.periods < MIN_PERIODS:
             entry.update(verdict=FEW, result=f'{series.periods} periods after the first {burn_in}; '
                                              f'at least {MIN_PERIODS} are needed')

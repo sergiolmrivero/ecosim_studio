@@ -25,6 +25,8 @@ The **program** writes these files in the step "Generate the configuration". No 
    | Market | `spaces_init.<space name>` |
    | `model` | `scenario_variables.Scenario` |
 
+   Observed variables of `model` also appear, with the value 0, in the space `Whole_Economy`. It only copies their values to the results at the end of each period; the initial values are those in `scenario_variables`.
+
 3. Initial values: `constant` and `computed` become `deterministic`; `distribution` becomes `stochastic`.
 4. `calibrated`: the value in an existing file is kept. Without one, the variable is listed as missing and the calibrate step asks for it. **Never invent a number.**
 5. `changes` of a scenario are applied to its full set of values. A change with `from_period` becomes a parameter `change__<owner>__<name>__<period>`, which the sequencer applies in that period.

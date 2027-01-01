@@ -1702,6 +1702,7 @@
     "not defined": "não definido",
     "This run has no scenario {}": "Esta execução não tem o cenário {0}",
     "indicators missing: {}": "faltam indicadores: {0}",
+    "not recorded in this run: {}": "não registrado nesta execução: {0}",
     "{} periods after the first {}; at least {} are needed": "{0} períodos após os primeiros {1}; são necessários pelo menos {2}",
     "cannot be calculated: the series does not vary, or has values that are not positive": "não pode ser calculado: a série não varia ou tem valores que não são positivos",
     "Volatility of {}, relative to output": "Volatilidade relativa ao produto: {0}",

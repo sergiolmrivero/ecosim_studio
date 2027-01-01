@@ -7,6 +7,7 @@ import json
 import math
 from pathlib import Path
 
+from ..generate import ECONOMY
 from ..project import ProjectError, finding
 
 KEYS = ['scenario', 'run', 'step']
@@ -220,6 +221,8 @@ def _owners(spec, data):
     for m in spec.data['markets']:
         if ('space', m['space_name']) in data:
             yield m['id'], data['space', m['space_name']]
+    if ('space', ECONOMY) in data:
+        yield 'model', data['space', ECONOMY]
 
 
 def solvency(exec_dir, spec):

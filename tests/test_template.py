@@ -8,6 +8,8 @@ from unittest import mock
 import credit
 import small
 from ecosim_studio import generate, spec, validation
+from ecosim_studio.calibration import sweep
+from ecosim_studio.checks import runs
 from ecosim_studio.project import ProjectError, blocking
 from ecosim_studio.tools import Toolbox
 
@@ -46,7 +48,7 @@ class Case(unittest.TestCase):
 class ValuesOfTheEconomy(Case):
     """ST-08: an economic agent records what the specification lets it determine."""
 
-    def model(self, actor='firm', kind='variable', name='firm'):
+    def model(self, actor='firm', kind='variable', name='firm', more=lambda data: None):
         def change(data):
             variable = {**next(v for v in data['variables'] if v['id'] == 'firm.expected_sales'),
                         'id': 'model.activity', 'owner': 'model', 'code_name': 'activity',
@@ -60,6 +62,7 @@ class ValuesOfTheEconomy(Case):
             data['equations'].append(equation)
             next(p for p in data['phases'] if p['id'] == 'firm_closing')['actions'].append(
                 {'uses': 'equation', 'ref': 'model.activity', 'actor': actor})
+            more(data)
         root = small.with_code(self.folder / f'{actor}_{kind}_{name}', change, allow=False)
         path = root / 'agents/equations/model.py'
         path.write_text(path.read_text().replace("raise NotImplementedError('model.activity')", 'return last + 1'))
@@ -103,6 +106,44 @@ class ValuesOfTheEconomy(Case):
         path.write_text(path.read_text().replace("RESULTS = ['activity']", 'RESULTS = []'))
         with mock.patch.object(validation, 'check_code', lambda *_: []):  # it refuses a changed fixed part
             self.assertIn('left over', str(self.simulate(box, runs=2)[0]['findings']))
+
+    def test_recorded_in_the_results(self):
+        def indicators(data):
+            data['indicators'] = [{'id': 'output', 'variables': ['model.activity']},
+                                  {'id': 'inflation', 'variables': ['model.activity'], 'growth': True}]
+            # a name that is also a method of the national accounts
+            data['variables'].append({**next(v for v in data['variables'] if v['id'] == 'model.activity'),
+                                      'id': 'model.net_worth', 'code_name': 'net_worth',
+                                      'kind': 'parameter', 'determination': 'exogenous',
+                                      'calibration_class': 'pre_steady_state'})
+        box = Toolbox(self.model(more=indicators))
+        self.assertEqual(blocking(validation.check_code(box.root)), [])
+        run = box.start_run('baseline', runs=2, periods=120, purpose='analyse')['execution']
+        self.assertEqual(box.wait(run), 'done', box.get_run_status(run))
+        self.assertTrue(box.check_accounting(run)['ok'])
+        firms = box.spec().agents['firm']['population']['value']
+        rows = box.query_results(run, 'model', ['activity', 'net_worth'], periods=[0, 2])['rows']
+        self.assertEqual([r[1:] for r in rows],
+                         [[n, t, 5.0 + firms * (t + 1), 5.0] for n in range(2) for t in range(3)])
+        self.assertIn('model.activity', {o['id'] for o in sweep.choices(box.spec())['outcomes']})
+
+        def output(answer):
+            return next(f for f in answer['facts'] if f['fact'].startswith('The cycle of output'))
+        self.assertIn('measured', output(box.stylized_facts(run, burn_in=0)))
+        # a run from before these values were recorded
+        everything = runs.observers
+        with mock.patch.object(runs, 'observers', lambda folder: {
+                k: o for k, o in everything(folder).items() if k[1] != generate.ECONOMY}):
+            answer = box.stylized_facts(run, burn_in=0)
+        self.assertEqual((output(answer)['verdict'], output(answer)['result']),
+                         ('not defined', 'not recorded in this run: model.activity'))
+        self.assertEqual(answer['periods'], 120)
+
+    def test_models_without_such_values_stay_as_they_are(self):
+        data = spec.Spec(small.read_spec())
+        self.assertNotIn(generate.ECONOMY, generate.model_json(data)['spaces'])
+        self.assertNotIn(generate.ECONOMY_FILE, generate.fixed_files(data))
+        self.assertNotIn('RECORDED', generate.model_data(data))
 
 
 OPEN_HOUSEHOLDS = '''

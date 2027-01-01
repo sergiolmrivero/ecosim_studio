@@ -50,6 +50,10 @@ class Spec:
         base = self.agents.get(owner, {}).get('base')
         return [v for v in self.data['variables'] if v['owner'] in (owner, base)]
 
+    def recorded(self):
+        """Variables of the whole economy whose values the runs write to the results."""
+        return [v for v in self.variables_of('model') if v['observed']]
+
     def history(self):
         """{variable id: number of past values needed}."""
         needed = {v['id']: v.get('history', 0) for v in self.data['variables']}
