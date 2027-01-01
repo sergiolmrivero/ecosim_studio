@@ -20,6 +20,7 @@ class PeriodSequencer(EventAgent):
         self._log = []
         self._changes = self._read_changes()
         self._restore()
+        self.simulation.spaces['National_Accounts'].open_books(self._agents())
         for part in [*self.simulation.spaces.values(), *self._agents()]:
             part.start_run()
         for period in range(int(self.active_scenario.no_of_steps)):
@@ -80,11 +81,11 @@ class PeriodSequencer(EventAgent):
 
     def _restore(self):
         """The framework does not reset values of the economy between runs."""
-        for changes in self._changes.values():
-            for owner, name, _ in changes:
-                if owner == 'model':
-                    variable = self.active_scenario.scenario_vars[name]
-                    setattr(self.active_scenario, name, variable.generate_value())
+        changed = [name for changes in self._changes.values() for owner, name, _ in changes
+                   if owner == 'model']
+        for name in dict.fromkeys([*changed, *model_data.RESULTS]):
+            variable = self.active_scenario.scenario_vars[name]
+            setattr(self.active_scenario, name, variable.generate_value())
 
     def _write_log(self):
         schedule = self.simulation.schedule

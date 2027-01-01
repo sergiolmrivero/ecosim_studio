@@ -160,7 +160,7 @@ class Facts(unittest.TestCase):
                     'price': np.exp(np.cumsum(0.001 + 0.1 * np.roll(wave, 2)))}))
         found = {('agent', 'Firm'): pd.concat(frames, ignore_index=True)}
         self.assertEqual(schema_findings('model-spec', self.data), [])
-        with mock.patch.object(runs, 'frames', lambda folder: found):
+        with mock.patch.object(runs, 'frames', lambda folder, **_: found):
             return empirical.facts(None, spec.Spec(self.data), **more)
 
     def test_known_series(self):

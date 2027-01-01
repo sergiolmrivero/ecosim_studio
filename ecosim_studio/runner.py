@@ -144,7 +144,11 @@ def main(argv=None):
         scenarios = sim.json_scenarios_defs.get('scenarios', {})
         total_runs = sum(int(s.get('scenario_parameters', {}).get('no_of_runs', 1))
                          for s in scenarios.values())
-        write_status(exec_dir, total_runs=total_runs,
+        parallel = args.parallel or (sim.json_model_defs.get('simulation_parameters') or {}
+                                     ).get('parallel_runs', 1)
+        if args.only_run is not None:
+            total_runs, parallel = len(scenarios), 1
+        write_status(exec_dir, total_runs=total_runs, parallel=parallel,
                      total_steps=max((int(s.get('scenario_parameters', {})
                                       .get('no_of_steps', 0))
                                       for s in scenarios.values()), default=0))

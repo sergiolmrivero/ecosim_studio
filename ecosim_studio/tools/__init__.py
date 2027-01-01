@@ -6,6 +6,7 @@ something that belongs to the user.
 """
 import difflib
 import json
+import math
 import os
 import subprocess
 import sys
@@ -149,14 +150,62 @@ class Toolbox:
 
     # runs -----------------------------------------------------------------
 
-    def estimate(self, runs, periods):
-        """Seconds, from the last finished run or else from the number of agents."""
-        for status in self.executions.list(self.project.name):
+    def _measured(self, periods):
+        """(seconds of one process for one period, bytes of one period) in the finished execution with
+        the most similar number of periods, or None. In a short run, starting the program counts much."""
+        best = None
+        for status in self.executions.list(self.project.name):  # the latest first
             done = (status.get('total_runs') or 0) * (status.get('total_steps') or 0)
             if status['state'] == 'done' and done and status.get('duration', 0) > 1:
-                return max(1, round(status['duration'] / done * runs * periods))
+                distance = abs(math.log(status['total_steps'] / periods))
+                if best is None or distance < best[0]:
+                    best = distance, status, done
+        if best is None:
+            return None
+        _, status, done = best
+        folder = self.root / 'runs' / 'executions' / status['id']
+        at_once = status.get('parallel')
+        if at_once is None:  # written by version 0.1.0
+            model = (read_json(folder / 'metadata.json') or {}).get('model', {})
+            at_once = (model.get('simulation_parameters') or {}).get('parallel_runs', 1)
+        size = sum(p.stat().st_size for p in folder.rglob('*') if p.is_file())
+        return status['duration'] * self._at_once(at_once, status['total_runs']) / done, size / done
+
+    @staticmethod
+    def _at_once(parallel, runs):
+        """Runs that are really calculated at the same time."""
+        return max(1, min(parallel, runs, os.cpu_count() or 1))
+
+    def estimate(self, sizes):
+        """(seconds, bytes on the disk or None) for [(runs, periods), ...], from the most similar
+        finished run or else from the number of agents."""
+        number, steps = sum(r for r, _ in sizes), sum(r * p for r, p in sizes)
+        model = read_json(self.root / generate.CONFIG_FILES[0]) or {}
+        at_once = self._at_once((model.get('simulation_parameters') or {}).get('parallel_runs', 1), number)
+        measured = self._measured(max(p for _, p in sizes))
+        if measured:
+            return max(1, round(measured[0] * steps / at_once)), round(measured[1] * steps)
         agents = sum(a['population']['value'] for a in self.spec().data['agents'])
-        return max(1, round(1 + 6e-5 * agents * runs * periods))
+        return max(1, round(1 + 6e-5 * agents * steps / at_once)), None
+
+    def run_size(self, scenario=None, runs=None, periods=None):
+        """Scenarios, runs, time and disk space of a run, and whether the user must allow it."""
+        spec = self.spec()
+        found = next((s for s in spec.data['scenarios'] if s['id'] == scenario), None)
+        if found is None and scenario is not None:
+            raise ProjectError('BAD_INPUT', f'There is no scenario {scenario}. Scenarios: '
+                               f'{", ".join(s["id"] for s in spec.data["scenarios"])}')
+        chosen = [found] if found else spec.data['scenarios']
+        sizes = [(s['runs'] if runs is None else runs, s['periods'] if periods is None else periods)
+                 for s in chosen]
+        if min(min(size) for size in sizes) < 1:
+            raise ProjectError('BAD_INPUT', 'runs and periods must be positive')
+        seconds, size = self.estimate(sizes)
+        number = sum(r for r, _ in sizes)
+        content = {'scenario': scenario, 'runs': runs, 'periods': periods}
+        return {'scenarios': chosen, 'runs': number, 'seconds': seconds, 'bytes': size, 'content': content,
+                'to_allow': (seconds > LONG_SECONDS or number > MANY_RUNS)
+                and not approved(self.root, 'large_run', content)}
 
     def run_obstacles(self):
         """Raise the reason why the model cannot be run now."""
@@ -181,28 +230,16 @@ class Toolbox:
         """Start a simulation and return at once."""
         if purpose not in ('verify', 'analyse'):
             raise ProjectError('BAD_INPUT', 'purpose must be "verify" or "analyse"')
-        spec = self.run_obstacles()
-        found = next((s for s in spec.data['scenarios'] if s['id'] == scenario), None)
-        if found is None and scenario is not None:
-            raise ProjectError('BAD_INPUT', f'There is no scenario {scenario}. Scenarios: '
-                               f'{", ".join(s["id"] for s in spec.data["scenarios"])}')
+        self.run_obstacles()
         if purpose == 'verify':
             runs, periods = runs or VERIFY['runs'], periods or VERIFY['periods']
-        chosen = [found] if found else spec.data['scenarios']
-        found = chosen[0]
-        sizes = [(s['runs'] if runs is None else runs, s['periods'] if periods is None else periods)
-                 for s in chosen]
-        if min(min(size) for size in sizes) < 1:
-            raise ProjectError('BAD_INPUT', 'runs and periods must be positive')
-        seconds = sum(self.estimate(*size) for size in sizes)
-        number = sum(size[0] for size in sizes)
-        if purpose == 'verify' and sizes[0][0] > 10:
+        size = self.run_size(scenario, runs, periods)
+        found, seconds = size['scenarios'][0], size['seconds']
+        if purpose == 'verify' and runs > 10:
             raise ProjectError('TOO_MANY_RUNS', 'A verification has at most 10 runs. For more use the '
                                'purpose "analyse"')
-        big = {'scenario': scenario, 'runs': runs, 'periods': periods}
-        if (seconds > LONG_SECONDS or number > MANY_RUNS) and \
-                not approved(self.root, 'large_run', big):
-            raise ProjectError('APPROVAL_REQUIRED', f'{number} runs need about '
+        if size['to_allow']:
+            raise ProjectError('APPROVAL_REQUIRED', f'{size["runs"]} runs need about '
                                f'{seconds / 60:.0f} minutes. The user must allow this run')
         limit = VERIFY_SECONDS if purpose == 'verify' else max(VERIFY_SECONDS, 3 * seconds)
         execution = self.executions.start(
@@ -269,30 +306,38 @@ class Toolbox:
         return self.execution_dir(execution)
 
     def query_results(self, execution, owner, variables, statistic='mean', periods=None, runs=None):
-        """Values of an agent type or market: for each scenario, run and period."""
+        """Values of an agent type, a market or the economy ("model"): for each scenario, run and period."""
         folder = self._finished(execution)
         spec = self.spec()
-        frame = dict(run_checks._owners(spec, run_checks.frames(folder))).get(owner)
-        if frame is None:
+        observer = dict(run_checks._owners(spec, run_checks.observers(folder))).get(owner)
+        if observer is None:
             raise ProjectError('UNKNOWN_VARIABLE', f'There are no results for "{owner}". Available: '
-                               f'{", ".join([*spec.agents, *spec.markets])}')
-        choices = [c for c in frame.columns if c not in run_checks.KEYS]
+                               f'{", ".join([*spec.agents, *spec.markets, *(["model"] if spec.recorded() else [])])}')
+        choices = [c for c in run_checks.columns_of(observer) if c not in run_checks.KEYS]
         for name in variables:
             if name not in choices:
                 near = difflib.get_close_matches(name, choices, 3) or choices
                 raise ProjectError('UNKNOWN_VARIABLE', f'{owner} has no observed variable "{name}". '
                                    f'Did you mean: {", ".join(near)}?')
-        if periods:
-            frame = frame[frame['step'].between(periods[0], periods[-1])]
-        if runs:
-            frame = frame[frame['run'].isin(runs)]
+        variables = list(variables)
         if statistic == 'series':
-            name_column = 'agent_name' if 'agent_name' in frame else 'space_name'
-            table = frame[[*run_checks.KEYS, name_column, *variables]]
+            table = run_checks.read_table(observer, variables, None, runs, periods)
+            table = table[[*run_checks.KEYS, observer['id_column'], *variables]]
         elif statistic in ('mean', 'sum'):
-            table = getattr(frame.groupby(run_checks.KEYS)[list(variables)], statistic)().reset_index()
+            table = self.executions.aggregate(observer, statistic, variables)
+            table = table.assign(scenario=table['scenario'].astype(str))
+            if periods:
+                table = table[table['step'].between(periods[0], periods[-1])]
+            if runs:
+                table = table[table['run'].isin(runs)]
         elif statistic == 'quantiles':
-            table = frame.groupby(['scenario', 'step'])[list(variables)].quantile([0.1, 0.5, 0.9])
+            import pandas as pd
+            found = self.executions.metadata(self.project.name, execution)['scenarios']['scenarios']
+            parts = []
+            for name in sorted(map(str, found)):  # one at a time, which needs less memory
+                frame = run_checks.read_table(observer, variables, name, runs, periods)
+                parts.append(frame.groupby(['scenario', 'step'])[variables].quantile([0.1, 0.5, 0.9]))
+            table = pd.concat([p for p in parts if len(p)] or parts[:1])
             table = table.rename_axis(['scenario', 'step', 'quantile']).reset_index()
         else:
             raise ProjectError('BAD_INPUT', 'statistic must be series, mean, sum or quantiles')
@@ -342,7 +387,7 @@ class Toolbox:
         notes, seconds = [f['message'] for f in findings], None
         if points:
             periods = scenarios['scenarios']['point_1']['scenario_parameters']['no_of_steps']
-            seconds = self.estimate(runs, periods)
+            seconds = self.estimate([(runs, periods)])[0]
             time_needed = f'{max(seconds, 2)} seconds' if seconds < 120 else f'{seconds / 60:.0f} minutes'
             notes.insert(0, f'Points: {len(points)}; runs: {runs}, each of {periods} periods; time needed: '
                          f'about {time_needed}')

@@ -19,9 +19,18 @@ TOLERANCE = 1e-9  # share of the sum of all entries of the balance sheet
 
 class NationalAccounts(ModelObject, Space):
 
+    def open_books(self, agents):
+        """A new ledger, and the opening balances of the agents that have their own."""
+        self.ledger_book = self._new_book = Ledger(self.simulation)
+        self.ledger_book.start_opening()
+        for agent in agents:
+            agent.open_balances()
+        self.ledger_book.end_opening(agents)
+
     def start_run(self):
         super().start_run()
-        self.ledger_book = Ledger(self.simulation)
+        self.ledger_book = getattr(self, '_new_book', None) or Ledger(self.simulation)
+        self._new_book = None  # the next run needs another one
         self.bankruptcies = Bankruptcies(self)
         self._stocks = self._read_stocks()
         self._folder = None
@@ -60,10 +69,19 @@ class NationalAccounts(ModelObject, Space):
 
     def _valued(self, agent, instrument, amount):
         unit_value = model_data.INSTRUMENTS[instrument]['unit_value'].get(agent.type)
-        if unit_value:
-            owner, variable = unit_value
-            amount *= getattr(self.economy if owner == 'model' else agent, variable)
-        return amount
+        return amount * self._price(agent, *unit_value) if unit_value else amount
+
+    def _price(self, agent, owner, variable, statistic=None):
+        """Value of one unit: of the economy, of the holder itself, or of other owners (a tuple)."""
+        if owner == 'model':
+            return getattr(self.economy, variable)
+        if isinstance(owner, str):
+            return getattr(agent, variable)
+        sources = [self.simulation.spaces[model_data.MARKETS[o]['space']] for o in owner
+                   if o in model_data.MARKETS]
+        sources += [a for o in owner if o in model_data.CLASSES for a in self.members(o)]
+        values = [getattr(source, variable) for source in sources]
+        return sum(values) / len(values) if statistic == 'mean' else {'min': min, 'max': max}[statistic](values)
 
     # tables --------------------------------------------------------------
 

@@ -8,9 +8,10 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import small
-from ecosim_studio import guard, project, spec, workflow
+from ecosim_studio import guard, project, spec, tools, workflow
 from ecosim_studio.project import SPEC, ProjectError, read_json, schema_findings, write_json
 
 SDK = str(Path(__file__).resolve().parent / 'recorded_sdk.py')
@@ -133,7 +134,16 @@ class WholeWorkflow(Case):
         workflow.allow(root, 'first_run', need['content'], 'Test')
         self.assertEqual(self.stage(root, 'verify', 'forbidden'), 'done', self.details(root, 'verify'))
         self.assertTrue(any('Refused' in e['text'] for e in self.events))
-        self.assertEqual(self.stage(root, 'run_analyse', ''), 'done', self.details(root, 'run_analyse'))
+        self.assertEqual(workflow.approvals_needed(root), [])
+        with mock.patch.object(tools, 'MANY_RUNS', 1):  # as if this run were a large one
+            self.assertEqual(self.stage(root, 'run_analyse', ''), 'needs_user')
+            need, = workflow.status(root)['approvals_needed']
+            self.assertEqual((need['action'], need['content']), (
+                'large_run', {'scenario': None, 'runs': None, 'periods': None}))
+            self.assertIn('runs, about', need['text'])
+            workflow.allow(root, need['action'], need['content'], 'Test')
+            self.assertEqual(workflow.approvals_needed(root), [])
+            self.assertEqual(self.stage(root, 'run_analyse', ''), 'done', self.details(root, 'run_analyse'))
         status = workflow.status(root)
         self.assertEqual([s['state'] for s in status['stages']], ['done'] * 9)
         self.assertIsNone(status['next'])

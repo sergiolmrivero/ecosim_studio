@@ -62,7 +62,11 @@ def _parser():
     p.add_argument('--hash', required=True, help='shown by "status"; the content that was read')
     p.add_argument('--name', required=True)
     p = add('allow', 'the user allows an action listed by "status"')
-    p.add_argument('action', choices=['calibration', 'calibration_result', 'first_run', 'consent'])
+    p.add_argument('action', choices=['calibration', 'calibration_result', 'first_run', 'large_run',
+                                       'consent'])
+    for name, kind in (('scenario', str), ('runs', int), ('periods', int)):
+        p.add_argument(f'--{name}', type=kind, help='for large_run: allow exactly the run that is '
+                       'started with the same options, instead of all scenarios in full')
     p.add_argument('--name', required=True)
     add('conflicts', 'functions that you edited and the new specification changes too')
     p = add('resolve', 'choose a version of such a function')
@@ -211,7 +215,7 @@ def _status(root, args):
             number = f'{number:.10g}' if isinstance(number, float) else number
             print(f'  {v["variable"]} = {number}'
                   + (f' (document: {v["document_value"]})' if 'document_value' in v else ''))
-        for note in need.get('notes', []) if need['action'] == 'calibration_result' else ():
+        for note in need.get('notes', []) if need['action'] in ('calibration_result', 'large_run') else ():
             print(f'  ! {note}')
     print(f'\nNext stage: {state["next"] or "none, all are done"}')
     return 0
@@ -253,6 +257,16 @@ def _allow(root, args):
     if args.action == 'consent':
         print(workflow.CONSENT)
         workflow.consent(root, args.name)
+        return 0
+    options = {k: getattr(args, k) for k in ('scenario', 'runs', 'periods')}
+    if any(v is not None for v in options.values()):
+        if args.action != 'large_run':
+            raise ProjectError('BAD_INPUT', '--scenario, --runs and --periods belong to large_run')
+        from .tools import Toolbox
+        size = Toolbox(root).run_size(**options)
+        workflow.allow(root, 'large_run', size['content'], args.name)
+        print(f'Allowed: {size["runs"]} runs, about {size["seconds"] / 60:.0f} minutes. Start it with the '
+              'same options')
         return 0
     needed = [n for n in workflow.approvals_needed(root) if n['action'] == args.action]
     if not needed:

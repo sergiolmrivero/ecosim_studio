@@ -71,7 +71,7 @@ def observable(spec, owner):
     found = {v['code_name']: v['description'] for v in spec.variables_of(owner) if v['observed']}
     if owner in spec.markets:
         found.update(generate.MARKET_VARIABLES)
-    return found if owner in spec.agents or owner in spec.markets else {}
+    return found if owner in ('model', *spec.agents, *spec.markets) else {}
 
 
 class ParameterSweep:
@@ -274,7 +274,7 @@ def choices(spec):
                        for v in spec.data['variables'] if v['kind'] == 'parameter'
                        and v['initial']['type'] != 'computed' and v['symbol'] not in sizes],
         'outcomes': [{'id': f'{owner}.{code}', 'owner': owner, 'description': text, 'agents': owner in spec.agents}
-                     for owner in (*spec.agents, *spec.markets) for code, text in observable(spec, owner).items()]}
+                     for owner in (*spec.agents, *spec.markets, 'model') for code, text in observable(spec, owner).items()]}
 
 
 def of_execution(root, execution):
@@ -288,17 +288,19 @@ def collect(root, folder, exec_dir, spec, findings):
     """Write the table and the report of a finished sweep; ``findings`` are those of the accounts."""
     from . import REPORTS
     from ..checks import runs
+    from ..results import Executions
     root, sweep = Path(root), read_json(Path(root) / folder / 'sweep.json')
     findings = sweep.get('findings', []) + findings
-    part, tables = sweep['request']['routines'][0], dict(runs._owners(spec, runs.frames(exec_dir)))
+    part, tables = sweep['request']['routines'][0], dict(runs._owners(spec, runs.observers(exec_dir)))
     columns = {}
     for outcome in part['outcomes']:
         name, _, statistic = outcome.partition(':')
         owner, variable = name.split('.')
-        frame = tables[owner]
+        file = tables[owner]['file']
+        frame = Executions.read_aggregate(file, Executions.read_contents(file, tables[owner])['runs'],
+                                          statistic or 'mean', [variable])
         frame = frame[frame['step'] - frame['step'].min() >= part.get('first_period', 0)]
-        by_period = frame.groupby(runs.KEYS)[variable].agg(statistic or 'mean')
-        columns[outcome] = by_period.groupby(['scenario', 'run']).mean()
+        columns[outcome] = frame.groupby(['scenario', 'run'])[variable].mean()
     names, rows = [p['variable'] for p in part['parameters']], []
     for number, point in enumerate(sweep['points'], 1):
         keys = sorted(k for k in next(iter(columns.values())).index if k[0] == f'point_{number}')

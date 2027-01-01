@@ -6,9 +6,12 @@ sum, median, std, min, max), space variables are one row per
 scenario/run/step, replicas are kept apart and summarized across runs only
 after the per-run aggregation, and distributions are taken across agents
 at one step.
+
+The files can be much larger than the memory. They are read block by block
+(row groups of the parquet file), with the needed columns only, and only
+aggregated tables are kept.
 """
 import datetime as dt
-import io
 import json
 import math
 import os
@@ -24,6 +27,9 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import pyarrow as pa
+import pyarrow.compute as pc
+import pyarrow.parquet as pq
 
 from .projects import StudioError
 
@@ -33,6 +39,8 @@ KEYS = ['scenario', 'run', 'step']
 ALL_SPACES = '__spaces__'
 STATS = ('mean', 'sum', 'median', 'std', 'min', 'max')
 PROGRESS_RE = re.compile(r'Scenario: (\S+) Run nr\.: (\d+):\s+(\d+)%')
+CACHE_BYTES = 500_000_000  # aggregated tables kept in memory
+CSV_ROWS = 50_000  # rows of a raw CSV file written at a time
 ROUNDING = 1e-9  # differences below this share of the value (or of 1) are errors of rounding
 # 97.5% points of the t distribution for 1 to 30 degrees of freedom
 T_VALUES = (12.706, 4.303, 3.182, 2.776, 2.571, 2.447, 2.365, 2.306, 2.262, 2.228, 2.201, 2.179, 2.160,
@@ -90,6 +98,18 @@ def _is_running(status):
         return False
 
 
+def read_metadata(path):
+    """metadata.json of an execution, with the present places of its files."""
+    metadata = json.loads(path.read_text(encoding='utf-8'))
+    for observer in metadata['observers']:
+        # the path is absolute: after the workspace is moved or renamed, the
+        # file is still in the runs/ folder of its execution
+        moved = path.parent / 'runs' / re.split(r'[\\/]', observer['file'])[-1]
+        if not Path(observer['file']).is_file() and moved.is_file():
+            observer['file'] = str(moved)
+    return metadata
+
+
 class Executions:
     """Start and follow simulation subprocesses of the workspace."""
 
@@ -99,6 +119,9 @@ class Executions:
         self.started = set()  # by this program; the others are known by their process number
         self.lock = threading.Lock()
         self._cache = OrderedDict()
+        # one request at a time reads files: equal requests then find the result in the
+        # cache, and the memory needed does not grow with the number of requests
+        self._reading = threading.RLock()
 
     # ------------------------------------------------------------------
     # execution lifecycle
@@ -266,14 +289,7 @@ class Executions:
         path = self._dir(project_name, exec_id) / 'metadata.json'
         if not path.is_file():
             raise StudioError('This execution has no results yet')
-        metadata = json.loads(path.read_text(encoding='utf-8'))
-        for observer in metadata['observers']:
-            # the path is absolute: after the workspace is moved or renamed, the
-            # file is still in the runs/ folder of its execution
-            moved = path.parent / 'runs' / re.split(r'[\\/]', observer['file'])[-1]
-            if not Path(observer['file']).is_file() and moved.is_file():
-                observer['file'] = str(moved)
-        return metadata
+        return read_metadata(path)
 
     def _observer(self, project_name, exec_id, observer_name):
         for observer in self.metadata(project_name, exec_id)['observers']:
@@ -281,38 +297,127 @@ class Executions:
                 return observer
         raise StudioError(f'Observer {observer_name} not found')
 
-    def _frame(self, observer):
+    @staticmethod
+    def _file(observer):
         path = Path(observer['file'])
         if not path.is_file():
             raise StudioError(f'A file with results is missing: {path.name}')
-        key = (str(path), path.stat().st_mtime)
-        if key in self._cache:
+        return path
+
+    def _cached(self, key):
+        with self.lock:
+            if key in self._cache:
+                self._cache.move_to_end(key)
+            return self._cache.get(key)
+
+    def _keep(self, key, value):
+        def size(item):
+            return int(item.memory_usage(deep=True).sum()) if isinstance(item, pd.DataFrame) else 0
+        with self.lock:
+            self._cache[key] = value
             self._cache.move_to_end(key)
-            return self._cache[key]
-        frame = pd.read_parquet(path)
-        self._cache[key] = frame
-        while len(self._cache) > 6:
-            self._cache.popitem(last=False)
-        return frame
+            total = sum(size(item) for item in self._cache.values())
+            while total > CACHE_BYTES and len(self._cache) > 1:
+                total -= size(self._cache.popitem(last=False)[1])
+
+    def _contents(self, observer):
+        """What a file holds: number of rows and entities, names of the numeric variables and, for
+        each (scenario, run), its rows, its first and last step and the blocks with its rows."""
+        path = self._file(observer)
+        key = (str(path), path.stat().st_mtime, 'contents')
+        with self._reading:
+            found = self._cached(key)
+            if found is None:
+                found = self.read_contents(path, observer)
+                self._keep(key, found)
+        return found
+
+    @staticmethod
+    def read_contents(path, observer):
+        runs, entities = {}, set()
+        with pq.ParquetFile(path) as file:
+            schema, details = file.schema_arrow, file.metadata
+            id_column = observer['id_column'] if observer['id_column'] in schema.names else None
+            for block in range(file.num_row_groups):
+                table = file.read_row_group(block, columns=KEYS + ([id_column] if id_column else []))
+                if id_column:
+                    entities.update(pc.unique(table[id_column]).to_pylist())
+                steps = table.group_by(['scenario', 'run']).aggregate(
+                    [('step', 'min'), ('step', 'max'), ('step', 'count')])
+                for row in steps.to_pylist():
+                    run = runs.setdefault((row['scenario'], row['run']), {
+                        'first': row['step_min'], 'last': row['step_max'], 'rows': 0, 'blocks': []})
+                    run['first'] = min(run['first'], row['step_min'])
+                    run['last'] = max(run['last'], row['step_max'])
+                    run['rows'] += row['step_count']
+                    run['blocks'].append(block)
+            numeric = []
+            for name in observer['vars']:
+                if name not in schema.names:
+                    continue
+                kind = schema.field(name).type
+                if pa.types.is_integer(kind) or pa.types.is_floating(kind):
+                    numeric.append(name)
+                elif pa.types.is_boolean(kind) and not any(
+                        column.null_count for block in range(file.num_row_groups)
+                        for column in [file.read_row_group(block, columns=[name]).column(0)]):
+                    numeric.append(name)  # with gaps it would be a column of objects
+            return {'rows': details.num_rows, 'runs': runs, 'numeric': numeric,
+                    'entities': len(entities - {None})}
+
+    def aggregate(self, observer, stat, variables):
+        """One row per scenario/run/step: the statistic across agents, or the values of a space."""
+        if observer['kind'] != 'agent':
+            stat = 'mean'
+        elif stat not in STATS:
+            raise StudioError(f'Invalid statistic: {stat}')
+        path = self._file(observer)
+        key = (str(path), path.stat().st_mtime, stat)
+        with self._reading:
+            table = self._cached(key)
+            missing = [v for v in variables if table is None or v not in table]
+            if missing:
+                new = self.read_aggregate(path, self._contents(observer)['runs'], stat, missing)
+                table = new if table is None else pd.concat([table, new[missing]], axis=1)
+                self._keep(key, table)
+        return table[KEYS + variables]
+
+    @staticmethod
+    def read_aggregate(path, runs, stat, variables):
+        """Each block is read once; a run is aggregated when its last block has been read."""
+        parts, waiting = [], []
+        with pq.ParquetFile(path) as file:
+            if not runs:
+                return file.schema_arrow.empty_table().select(KEYS + variables).to_pandas(ignore_metadata=True)
+            for block in range(file.num_row_groups):
+                waiting.append(file.read_row_group(block, columns=KEYS + variables)
+                               .to_pandas(ignore_metadata=True))
+                complete = [key for key, run in runs.items() if run['blocks'][-1] == block]
+                if not complete:
+                    continue
+                frame = pd.concat(waiting, ignore_index=True) if len(waiting) > 1 else waiting[0]
+                waiting = []
+                if any(run['blocks'][0] <= block < run['blocks'][-1] for run in runs.values()):
+                    ready = pd.MultiIndex.from_frame(frame[['scenario', 'run']]).isin(complete)
+                    waiting, frame = [frame[~ready]], frame[ready]
+                parts.append(frame.groupby(KEYS, as_index=False)[variables].agg(stat))
+        return pd.concat(parts).sort_values(KEYS, ignore_index=True)
 
     def summary(self, project_name, exec_id):
         meta = self.metadata(project_name, exec_id)
         status = self.status(project_name, exec_id, log_lines=0)
         observers = []
         for observer in meta['observers']:
-            frame = self._frame(observer)
-            numeric = [v for v in observer['vars']
-                       if v in frame and pd.api.types.is_numeric_dtype(frame[v])]
+            found = self._contents(observer)
+            runs = found['runs']
             observers.append({
                 'name': observer['name'], 'kind': observer['kind'],
                 'entity': observer['entity'], 'id_column': observer['id_column'],
-                'vars': numeric, 'rows': int(len(frame)),
-                'entities': int(frame[observer['id_column']].nunique())
-                if observer['id_column'] in frame else 0,
-                'scenarios': sorted(frame['scenario'].astype(str).unique().tolist()),
-                'runs': sorted(int(r) for r in frame['run'].unique()),
-                'steps': [int(frame['step'].min()), int(frame['step'].max())]
-                if len(frame) else [0, 0],
+                'vars': found['numeric'], 'rows': found['rows'], 'entities': found['entities'],
+                'scenarios': sorted({str(scenario) for scenario, _ in runs}),
+                'runs': sorted({int(run) for _, run in runs}),
+                'steps': [int(min(r['first'] for r in runs.values())),
+                          int(max(r['last'] for r in runs.values()))] if runs else [0, 0],
             })
         spaces = [o for o in observers if o['kind'] == 'space']
         if len(spaces) > 1:
@@ -332,43 +437,37 @@ class Executions:
                 'scenarios_file': meta.get('scenarios_file'), 'seed': meta.get('seed'),
                 'framework': framework(meta)}
 
-    def _aggregate(self, observer, frame, stat, variables):
-        if observer['kind'] == 'agent':
-            if stat not in STATS:
-                raise StudioError(f'Invalid statistic: {stat}')
-            return frame.groupby(KEYS, as_index=False)[variables].agg(stat)
-        return frame[KEYS + variables].groupby(KEYS, as_index=False).mean()
-
     def _spaces_frame(self, project_name, exec_id):
         """All space observers merged: KEYS + '<space>.<variable>' columns."""
         merged = None
         for observer in self.metadata(project_name, exec_id)['observers']:
             if observer['kind'] != 'space':
                 continue
-            frame = self._frame(observer)
-            names = [v for v in observer['vars']
-                     if v in frame and pd.api.types.is_numeric_dtype(frame[v])]
+            names = self._contents(observer)['numeric']
             if not names:
                 continue
-            data = self._aggregate(observer, frame, 'mean', names).rename(
+            data = self.aggregate(observer, 'mean', names).rename(
                 columns={v: f"{observer['entity']}.{v}" for v in names})
             merged = data if merged is None else merged.merge(data, on=KEYS, how='outer')
         if merged is None:
             raise StudioError('This execution has no space observers')
         return merged.sort_values(KEYS, ignore_index=True)
 
-    def _values(self, project_name, exec_id, observer_name):
-        """(observer, table, names of the numeric variables) of an observer or of all spaces."""
+    def _values(self, project_name, exec_id, observer_name, stat, variables=None):
+        """(observer, aggregated table, its variables) of an observer or of all spaces.
+
+        ``variables``: the wanted ones (all numeric variables without them); unknown ones are left out.
+        """
         if observer_name == ALL_SPACES:
-            observer = {'kind': 'spaces'}
-            frame = self._spaces_frame(project_name, exec_id)
+            observer, frame = {'kind': 'spaces'}, self._spaces_frame(project_name, exec_id)
             available = [c for c in frame.columns if c not in KEYS]
         else:
             observer = self._observer(project_name, exec_id, observer_name)
-            frame = self._frame(observer)
-            available = [v for v in observer['vars']
-                         if v in frame and pd.api.types.is_numeric_dtype(frame[v])]
-        return observer, frame, available
+            available = self._contents(observer)['numeric']
+        variables = list(dict.fromkeys(v for v in (variables or available) if v in available))
+        if observer['kind'] == 'spaces':
+            return observer, frame[KEYS + variables], variables
+        return observer, self.aggregate(observer, stat, variables), variables
 
     def compare(self, project_name, exec_id, observer_name, stat='mean', variables=None, base=None,
                 first=None, last=None):
@@ -377,10 +476,11 @@ class Executions:
         Run n of every scenario draws the same random numbers, so runs with the same number are
         compared with each other. The interval holds the true difference in 95 of 100 cases.
         """
-        observer, frame, available = self._values(project_name, exec_id, observer_name)
-        variables = [v for v in (variables or available) if v in available]
+        _, frame, variables = self._values(project_name, exec_id, observer_name, stat, variables)
         scenarios = [str(s) for s in dict.fromkeys(self.metadata(project_name, exec_id)['scenarios']['scenarios'])
                      if str(s) in set(frame['scenario'].astype(str))]
+        if not scenarios:
+            raise StudioError('There are no results for these periods')
         base = base or scenarios[0]
         if base not in scenarios:
             raise StudioError(f'There is no scenario {base} in this execution')
@@ -389,9 +489,7 @@ class Executions:
         frame = frame[frame['step'].between(first, last)]
         if frame.empty or not variables:
             raise StudioError('There are no results for these periods')
-        data = (frame[KEYS + variables] if observer['kind'] == 'spaces'
-                else self._aggregate(observer, frame, stat, variables))
-        data = data.assign(scenario=data['scenario'].astype(str)).replace([np.inf, -np.inf], np.nan)
+        data = frame.assign(scenario=frame['scenario'].astype(str)).replace([np.inf, -np.inf], np.nan)
         by_run = data.groupby(['scenario', 'run'])[variables].mean()
         rows = []
         for variable in variables:
@@ -420,20 +518,18 @@ class Executions:
         return pd.DataFrame(found['rows']).reindex(columns=columns).to_csv(index=False)
 
     def series(self, project_name, exec_id, observer_name, stat='mean',
-               variables=None, scenario=None):
-        observer, frame, available = self._values(project_name, exec_id, observer_name)
-        variables = [v for v in (variables or available) if v in available]
+               variables=None, scenario=None, replicas=True):
+        """Values by period. ``replicas=False``: only mean and deviation across runs, which is much less."""
+        observer, data, variables = self._values(project_name, exec_id, observer_name, stat, variables)
         if scenario:
-            frame = frame[frame['scenario'].astype(str) == scenario]
-        if frame.empty or not variables:
+            data = data[data['scenario'].astype(str) == scenario]
+        if data.empty or not variables:
             return {'observer': observer_name, 'stat': stat, 'scenarios': {}}
-        data = (frame[KEYS + variables] if observer['kind'] == 'spaces'
-                else self._aggregate(observer, frame, stat, variables))
         result = {}
         for scenario_name, scenario_data in data.groupby('scenario'):
             steps = sorted(int(s) for s in scenario_data['step'].unique())
             runs = {}
-            for run, run_data in scenario_data.groupby('run'):
+            for run, run_data in scenario_data.groupby('run') if replicas else ():
                 run_data = run_data.set_index('step').reindex(steps)
                 runs[str(int(run))] = {v: _clean(run_data[v].tolist()) for v in variables}
             across = scenario_data.groupby('step')[variables]
@@ -452,17 +548,24 @@ class Executions:
         observer = self._observer(project_name, exec_id, observer_name)
         if observer['kind'] != 'agent':
             raise StudioError('Distributions are available only for agent observers')
-        frame = self._frame(observer)
-        if variable not in frame:
-            raise StudioError(f'Variable {variable} was not observed')
-        if scenario:
-            frame = frame[frame['scenario'].astype(str) == scenario]
-        if run not in (None, '', 'all'):
-            frame = frame[frame['run'] == int(run)]
-        if frame.empty:
-            raise StudioError('There are no data for this filter')
-        step = int(frame['step'].max()) if step in (None, '', 'last') else int(step)
-        values = frame.loc[frame['step'] == step, variable].to_numpy(dtype=float)
+        path = self._file(observer)
+        runs = {key: found for key, found in self._contents(observer)['runs'].items()
+                if (not scenario or str(key[0]) == scenario)
+                and (run in (None, '', 'all') or key[1] == int(run))}
+        with self._reading, pq.ParquetFile(path) as file:
+            if variable not in file.schema_arrow.names:
+                raise StudioError(f'Variable {variable} was not observed')
+            if not runs:
+                raise StudioError('There are no data for this filter')
+            steps = [int(min(r['first'] for r in runs.values())), int(max(r['last'] for r in runs.values()))]
+            step = steps[1] if step in (None, '', 'last') else int(step)
+            parts = []
+            for block in sorted({b for r in runs.values() for b in r['blocks']}):
+                table = file.read_row_group(block, columns=list(dict.fromkeys([*KEYS, variable])))
+                frame = table.filter(pc.equal(table['step'], step)).to_pandas(ignore_metadata=True)
+                chosen = pd.MultiIndex.from_frame(frame[['scenario', 'run']]).isin(list(runs))
+                parts.append(frame.loc[chosen, variable].to_numpy(dtype=float))
+        values = np.concatenate(parts)
         values = values[np.isfinite(values)]
         if values.size == 0:
             raise StudioError(f'No finite values for {variable} at period {step}')
@@ -483,20 +586,22 @@ class Executions:
             'min': float(values.min()), 'max': float(values.max()),
             'top_share': float(values.max() / total) if total > 0 and positive.size == n else None,
             'gini': gini,
-            'steps': [int(frame['step'].min()), int(frame['step'].max())],
+            'steps': steps,
         }
 
-    def csv(self, project_name, exec_id, observer_name, stat='mean', raw=False):
+    def csv(self, project_name, exec_id, observer_name, stat='mean'):
+        """The aggregated table of an observer, or the values of all spaces."""
+        return self._values(project_name, exec_id, observer_name, stat)[1].to_csv(index=False)
+
+    def raw_csv(self, project_name, exec_id, observer_name):
+        """Every row of an observer, as a series of texts: the whole file may not fit in the memory."""
         if observer_name == ALL_SPACES:
-            buffer = io.StringIO()
-            self._spaces_frame(project_name, exec_id).to_csv(buffer, index=False)
-            return buffer.getvalue()
-        observer = self._observer(project_name, exec_id, observer_name)
-        frame = self._frame(observer)
-        if not raw:
-            variables = [v for v in observer['vars']
-                         if v in frame and pd.api.types.is_numeric_dtype(frame[v])]
-            frame = self._aggregate(observer, frame, stat, variables)
-        buffer = io.StringIO()
-        frame.to_csv(buffer, index=False)
-        return buffer.getvalue()
+            return iter([self.csv(project_name, exec_id, observer_name)])
+        path = self._file(self._observer(project_name, exec_id, observer_name))
+
+        def texts():
+            with pq.ParquetFile(path) as file:
+                yield file.schema_arrow.empty_table().to_pandas().to_csv(index=False)
+                for batch in file.iter_batches(batch_size=CSV_ROWS):
+                    yield batch.to_pandas().to_csv(index=False, header=False)
+        return texts()

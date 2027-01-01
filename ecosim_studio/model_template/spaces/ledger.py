@@ -32,6 +32,7 @@ class Contract:
 
 
 ROUNDING = 1e-9  # as in utils/rounding.py
+TOLERANCE = 1e-9  # as in spaces/national_accounts.py
 
 
 class LedgerError(ValueError):
@@ -44,6 +45,7 @@ class Ledger:
     def __init__(self, simulation=None):
         self.simulation = simulation
         self._contracts = []
+        self._opening = None  # instruments with opening balances, while these can be set
         self.missed = set()  # names of agents with a missed payment that no rule has settled yet
         self.start_period()
 
@@ -69,6 +71,42 @@ class Ledger:
         """What the agent can spend with the means of payment of a transaction."""
         instrument = model_data.TRANSACTIONS[transaction]['instrument']
         return getattr(agent, self.stock_name(agent, instrument, 'asset'))
+
+    # opening balances ----------------------------------------------------
+
+    def start_opening(self):
+        self._opening = set()
+
+    def open_balance(self, agent, instrument, side, amount):
+        """A stock that an agent has when a run starts, instead of the value of its type.
+
+        ``side`` is 'asset' or 'liability'. This is no payment. It changes one side only: the other
+        side needs its own opening balance, and the sums of both must agree.
+        """
+        if self._opening is None:
+            raise LedgerError('Opening balances can be set only before the first period, in open_balances')
+        name = self.stock_name(agent, instrument, side)
+        if model_data.INSTRUMENTS[instrument]['kind'] != 'financial':
+            raise LedgerError(f'{instrument} is no financial stock; the agent sets it itself')
+        if amount is None or not abs(amount) < float('inf'):
+            raise LedgerError(f'The opening balance {amount} of {agent.name} is not valid')
+        setattr(agent, name, amount)
+        self._opening.add(instrument)
+
+    def end_opening(self, agents):
+        """Stops the run if what is owned and what is owed differ for an opened instrument."""
+        opened, self._opening = self._opening, None
+        for instrument in sorted(opened):
+            sums = {'asset': 0.0, 'liability': 0.0}
+            for agent in agents:
+                for side in sums:
+                    name = model_data.STOCKS.get(agent.type, {}).get(f'{instrument}.{side}')
+                    sums[side] += getattr(agent, name) if name else 0
+            gap = sums['asset'] - sums['liability']
+            if abs(gap) > TOLERANCE * max(1.0, *map(abs, sums.values())):
+                label = model_data.INSTRUMENTS[instrument]['label']
+                raise LedgerError(f'{label} at the start: all agents together own {sums["asset"]:.10g}, but '
+                                  f'{sums["liability"]:.10g} is owed')
 
     # payments -----------------------------------------------------------
 

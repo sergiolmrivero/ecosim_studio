@@ -224,9 +224,8 @@ def _without_removed(root, details):
     return {**details, 'intake': {**reading, 'findings': left}}
 
 
-def status(root):
-    """State of all stages, compared with the files, and what to do next. Writes nothing."""
-    root = Path(root)
+def _present(root):
+    """(state, progress, lock, next stage): the state of all stages, compared with the files."""
     state, progress, lock = _snapshot_of_work(root)
     following = None
     for entry in state['stages']:
@@ -243,10 +242,17 @@ def status(root):
                 entry['state'] = 'stale'
         if following is None and entry['state'] != 'done':
             following = stage
+    return state, progress, lock, following
+
+
+def status(root):
+    """State of all stages, compared with the files, and what to do next. Writes nothing."""
+    root = Path(root)
+    state, progress, lock, following = _present(root)
     return {**state, 'next': following, 'lock': lock,
             'details': _without_removed(root, progress['stages']), 'labels': LABELS, 'consent_text': CONSENT,
             'models': MODELS, 'model': progress.get('model') or MODELS['default'],
-            'approvals_needed': approvals_needed(root), 'conflicts': _conflicts(root)}
+            'approvals_needed': approvals_needed(root, following), 'conflicts': _conflicts(root)}
 
 
 def _conflicts(root):
@@ -260,8 +266,8 @@ def _conflicts(root):
         return []
 
 
-def approvals_needed(root):
-    """What the user can allow now: [{'action', 'text', 'content'}]."""
+def approvals_needed(root, following=None):
+    """What the user can allow now: [{'action', 'text', 'content'}]. ``following``: the next stage, if known."""
     root, found = Path(root), []
     folder = root / calibration.REQUESTS
     for path in sorted(folder.glob('*.json')) if folder.is_dir() else ():
@@ -284,6 +290,13 @@ def approvals_needed(root):
             if not approved(root, 'first_run', modules):
                 found.append({'action': 'first_run', 'text': 'Run the generated code. It uses these '
                               f'Python modules: {", ".join(modules)}', 'content': modules})
+            elif (following or _present(root)[3]) == 'run_analyse':
+                size = Toolbox(root).run_size()
+                if size['to_allow']:
+                    found.append({'action': 'large_run', 'content': size['content'], 'text':
+                                  f'Run all scenarios: {size["runs"]} runs, about {size["seconds"] / 60:.0f} minutes',
+                                  'notes': [f'The results need about {size["bytes"] / 1e9:.1f} GB on the disk']
+                                  if size['bytes'] else []})
     except SyntaxError:
         pass
     return found

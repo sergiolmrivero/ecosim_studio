@@ -29,6 +29,8 @@ MARKET_VARIABLES = {'traded_quantity': 'Quantity traded', 'unmet_demand': 'Deman
                     'unsold_supply': 'Supply not sold'}
 ACCOUNT_VARIABLES = {'accounting_gap': 'Largest gap in the accounts of the period',
                      'gross_assets': 'Sum of all entries of the balance sheet'}
+ECONOMY = 'Whole_Economy'  # space that records the observed values of the economy, if there are any
+ECONOMY_FILE = 'spaces/economy_record.py'
 
 
 def camel(name):
@@ -47,6 +49,8 @@ def model_json(spec):
     spaces = {m['space_name']: {'space_type': m['class_name'], 'has_observer': True}
               for m in spec.data['markets']}
     spaces['National_Accounts'] = {'space_type': 'NationalAccounts', 'has_observer': True}
+    if spec.recorded():
+        spaces[ECONOMY] = {'space_type': 'EconomyRecord', 'has_observer': True}
     agents = {}
     for a in spec.data['agents']:
         places = {m['space_name']: True for m in spec.data['markets']
@@ -128,7 +132,9 @@ def scenarios_json(spec, existing=None):
                 **{m['space_name']: {**block(spec.variables_of(m['id']), 'spaces_init',
                                              m['space_name']), **technical(MARKET_VARIABLES)}
                    for m in spec.data['markets']},
-                'National_Accounts': technical(ACCOUNT_VARIABLES)},
+                'National_Accounts': technical(ACCOUNT_VARIABLES),
+                **({ECONOMY: technical({v['code_name']: v['description'] for v in spec.recorded()})}
+                   if spec.recorded() else {})},
             'agents_init': agents}
     return {'scenarios': scenarios}, sorted(missing)
 
@@ -175,8 +181,7 @@ def model_data(spec):
             if account:
                 accounts[f'{account["instrument"]}.{account["side"]}'] = v['code_name']
                 if account.get('unit_value'):
-                    units[account['instrument']][a['class_name']] = \
-                        tuple(account['unit_value'].split('.'))
+                    units[account['instrument']][a['class_name']] = spec.unit_value(a['id'], account)
         if accounts:
             stocks[a['class_name']] = accounts
     history = {}
@@ -198,6 +203,11 @@ def model_data(spec):
                    for p in spec.phases],
         'CLASSES': classes,
         'HISTORY': history,
+        # values of the whole economy that equations determine: they start again in every run
+        'RESULTS': sorted({v['code_name'] for e in spec.coded_equations()
+                           for v in [spec.variables[e['output']['variable']]]
+                           if v['owner'] == 'model' and v['kind'] != 'parameter'}),
+        **({'RECORDED': [v['code_name'] for v in spec.recorded()]} if spec.recorded() else {}),
         'SECTORS': {a['class_name']: a['sector'] for a in spec.data['agents']},
         'SECTOR_ORDER': list(dict.fromkeys(a['sector'] for a in spec.data['agents'])),
         'INSTRUMENTS': {i['id']: {'label': i['label'], 'kind': i['kind'],
@@ -380,6 +390,8 @@ def skeletons(spec):
             f'    market_id = {m["id"]!r}\n')
     spaces = {m['class_name']: m['id'] for m in spec.data['markets']}
     spaces['NationalAccounts'] = 'national_accounts'
+    if spec.recorded():
+        spaces['EconomyRecord'] = 'economy_record'
     files['spaces/__init__.py'] = (
         '"""Markets and accounts, found by the framework by their names."""\n'
         + '\n'.join(f'from spaces.{m} import {c}' for c, m in spaces.items())
@@ -471,6 +483,8 @@ figures are not affected.
 def fixed_files(spec):
     files = {p.relative_to(TEMPLATE).as_posix(): p.read_text(encoding='utf-8')
              for p in sorted(TEMPLATE.rglob('*.py'))}
+    if not spec.recorded():
+        del files[ECONOMY_FILE]
     files[MODEL_DATA] = model_data_source(spec)
     return files
 
