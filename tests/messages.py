@@ -11,7 +11,7 @@ from ecosim_studio import projects, workflow
 
 PACKAGE = Path(__file__).resolve().parent.parent / 'ecosim_studio'
 MODULES = ('access', 'claude_setup', 'calibration/__init__', 'calibration/steady_state', 'calibration/sweep', 'checks/__init__', 'checks/empirical', 'checks/runs',
-           'checks/unit', 'claude_worker', 'corrections', 'documents', 'expressions', 'generate', 'markdown', 'migrate', 'pdf', 'phases', 'project', 'projects', 'results', 'revision', 'runner', 'scenario_check', 'server', 'spec', 'tools/__init__', 'trace',
+           'checks/unit', 'claude_worker', 'code_source', 'corrections', 'documents', 'expressions', 'generate', 'markdown', 'migrate', 'pdf', 'phases', 'project', 'projects', 'results', 'revision', 'runner', 'scenario_check', 'server', 'spec', 'tools/__init__', 'trace',
            'validation', 'values', 'word', 'workflow', 'workflow_routes')
 # arguments of these calls are not for the user of the browser
 OTHER_READERS = {'job', 'repair', 'compile', 'sub', 'match', 'search', 'fullmatch', 'finditer', 'findall', 'print',

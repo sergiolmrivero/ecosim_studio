@@ -241,11 +241,13 @@ def scan_definitions(path):
     if not root.is_dir():
         return found
     resolved_root = root.resolve()
+    # the code that a specification is written from has a model and scenarios too, which are not those of the project
+    skipped = {('calibration', 'sweeps'), *([('docs', 'source')] if is_spec_project(root) else [])}
     for dirpath, dirnames, filenames in os.walk(root):
         relative_dir = Path(dirpath).relative_to(root)
         depth = len(relative_dir.parts)
         dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS and not d.startswith('.')
-                             and (*relative_dir.parts, d) != ('calibration', 'sweeps')) if depth < MAX_DEPTH else []
+                             and (*relative_dir.parts, d) not in skipped) if depth < MAX_DEPTH else []
         legacy = next((kind for kind in KINDS
                        if relative_dir.parts == (DEFAULT_DIRS[kind],)), None)
         for name in sorted(filenames):

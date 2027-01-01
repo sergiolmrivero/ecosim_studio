@@ -19,7 +19,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from . import (calibration, checks, documents, generate, guard, pdf, revision, spec as specification,
+from . import (calibration, checks, code_source, documents, generate, guard, pdf, revision, spec as specification,
                validation)
 from .project import (APPROVALS, HERE, INVENTORY, SPEC, STAGES, STATE, ProjectError, approved, blocking,
                       digest, finding, now, read_json, record_approval, removed, schema_findings, write_json)
@@ -814,9 +814,11 @@ def _intake(context):
         return 'This model has no document; the specification was written directly', []
     found = documents.write_scan(root)
     pages = found.get('pdf', {}).get('pages', [])
-    if found['equations'] or not pages:
+    if found['equations'] or not pages and 'code' not in found:
         context.tell(f'Files read: {len(found["read_files"])}; displayed equations: '
                      f'{len(found["equations"])}')
+    if 'code' in found:
+        context.tell(f'Functions in the code: {len(found["code"]["functions"])}')
     if pages:
         context.tell(f'Pages of the PDF: {len(pages)}, of these scanned: '
                      f'{sum(p["scanned"] for p in pages)}; numbered equations found: '
@@ -834,7 +836,9 @@ def _intake(context):
         return [f for f in findings if not (_is_missing(f) and
                                             approved(root, 'missing_file', f['message']))]
     images = f'images of the {len(pages)} pages are in {pdf.PAGES}/ as 1.png to {len(pages)}.png'
-    if found['main'].endswith('.pdf'):
+    if 'code' in found:
+        task = code_source.task(found)
+    elif found['main'].endswith('.pdf'):
         task = (f'Build the inventory of the PDF {found["main"]}; the {images}. The program has listed '
                 f'scanned pages, columns and printed equation numbers in {documents.SCAN}')
     else:
@@ -877,6 +881,8 @@ def _formalize(context):
         findings += documents.check_questions(read_json(root / INVENTORY) or {'differences': []},
                                               data['issues'])
         findings += documents.check_places(root, data)
+        if code_source.facts(root):
+            findings += code_source.check_specification(root, data)
         have = documents.sources(root)
         if {d['path']: d['sha256'] for d in data['metadata']['documents']}.items() - have.items():
             findings.append(finding('ST-01', 'blocking', 'metadata.documents does not name the '

@@ -303,6 +303,7 @@
   const header = () => [steps(), driftCard(), nextCard()].filter(Boolean);
 
   function place(location) {
+    if (location.format === 'code') return say`${location.file.replace('docs/source/', '')}, line ${location.line_start}`;
     if (location.line_start) return say`line ${location.line_start}`;
     return `p. ${location.page}` + (location.equation_number ? ` (${location.equation_number.replace(/[()]/g, '')})` : '');
   }

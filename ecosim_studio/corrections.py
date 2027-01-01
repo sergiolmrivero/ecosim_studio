@@ -136,7 +136,8 @@ def calculate(cases, samples):
 def source_lines(root, file, start, end, around=6):
     """Lines of a file of the document, with some lines before and after."""
     path = (Path(root) / file).resolve()
-    if not documents._is_source(root, path) or not path.is_file() or path.suffix.lower() not in documents.TEXT:
+    if not documents._is_source(root, path) or not path.is_file() or \
+            path.suffix.lower() not in documents.TEXT | documents.code_source.SUFFIXES:
         raise ProjectError('NOT_FOUND', 'There is no such file in the document')
     lines = documents._text(path).split('\n')
     first = max(1, start - around)

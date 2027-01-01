@@ -15,7 +15,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import (calibration, checks, corrections, documents, guard, pdf, revision, spec as specification, trace, values,
+from . import (calibration, checks, code_source, corrections, documents, guard, pdf, revision, spec as specification, trace, values,
                workflow)
 from .access import Access
 from .checks import empirical
@@ -223,6 +223,14 @@ def register(route):
             (path / folder).mkdir(parents=True)
         return studio.workspace.project(name).info()
 
+    @route('POST', f'{BASE}/specification-from-code')
+    def from_code(studio, q, body, project):
+        """A new project for the specification of an imported model, which stays as it is."""
+        source, name = studio.workspace.project(project), check_name(body.get('name'))
+        studio.workspace._check_free(name)
+        code_source.create(source, studio.workspace.projects_dir / name, body.get('model'), body.get('scenarios'))
+        return studio.workspace.project(name).info()
+
     @route('POST', f'{BASE}/documents')
     def upload(studio, q, body, project):
         root = root_of(studio, project)
@@ -353,7 +361,7 @@ def register(route):
         return {**workflow.status(root), 'consent_given': workflow.consent_given(root),
                 'claude_problem': problem, 'asks_key': problem == claude_worker.NO_KEY,
                 'files': list(documents.sources(root)), 'removed_files': list(removed(root)), 'lock': lock,
-                'drift': values.drift(root),
+                'drift': values.drift(root), 'code_source': code_source.facts(root),
                 'job': lock['run'] if lock and lock['mode'] == 'studio' else None}
 
     @route('POST', f'{BASE}/workflow/options')

@@ -6,6 +6,7 @@ document reader. Its result is compared with the inventory, so that no
 equation is lost unnoticed. For a PDF, ``pdf`` finds the pages and the printed
 equation numbers. Word and ODT documents are converted to LaTeX by ``word``.
 Markdown is read like LaTeX, after ``markdown`` has found its formulas.
+In a project made from an imported model the code is the document (``code_source``).
 """
 import io
 import re
@@ -13,7 +14,7 @@ import zipfile
 from collections import Counter
 from pathlib import Path
 
-from . import markdown, pdf, word
+from . import code_source, markdown, pdf, word
 from .project import (INVENTORY, REMOVED, ProjectError, digest, finding, read_json, removed,
                       schema_findings, write_json)
 
@@ -46,6 +47,9 @@ def store(root, name, data):
     """Save an uploaded file, or the files of a ZIP archive; returns their paths."""
     if len(data) > MAX_BYTES:
         raise ProjectError('TOO_LARGE', 'The file is larger than 100 MB')
+    if code_source.facts(root):
+        raise ProjectError('BAD_INPUT', 'This specification is written from the code of a model. Start another '
+                           'project for a document')
     folder = Path(root) / SOURCE
     if Path(name).suffix.lower() == '.zip':
         try:
@@ -152,6 +156,9 @@ def _markdown_files(root):
 
 
 def main_file(root):
+    known = code_source.facts(root)
+    if known:
+        return Path(root) / known['model']
     files = [p for p in _files(root, '.tex')
              if re.search(r'\\documentclass\b', _without_comments(_text(p)))]
     if len(files) == 1:
@@ -192,6 +199,8 @@ def kind_of(path):
 def format_of(path):
     """The same in the terms of the file formats."""
     suffix = Path(path).suffix.lower()
+    if suffix in code_source.SUFFIXES:
+        return 'code'
     return word.FORMATS.get(suffix) or ('pdf' if suffix == '.pdf' else
                                         'markdown' if suffix in markdown.SUFFIXES else 'latex')
 
@@ -310,6 +319,10 @@ def scan(root, fresh=False):
     """
     root = Path(root).resolve()
     main = main_file(root)
+    if format_of(main) == 'code':
+        files = sources(root)
+        return {**code_source.scan(root, files), 'instruction_like_text': [
+            t for p in files for t in _instructions(p, _text(root / p))]}
     if main.suffix.lower() == '.pdf':
         return {'main': main.relative_to(root).as_posix(),
                 'read_files': {main.relative_to(root).as_posix(): digest(main.read_bytes())},
@@ -329,6 +342,12 @@ def scan(root, fresh=False):
             data['instruction_like_text'] += found.pop('instruction_like_text')
             data.update(found)
     return data
+
+
+def _instructions(relative, raw):
+    lines = raw.split('\n')
+    return [{'file': relative, 'line_start': (line := _line(raw, m.start())), 'text': lines[line - 1].strip()[:300]}
+            for m in INSTRUCTION_RE.finditer(raw)]
 
 
 def _scan_markdown(root, main):
@@ -357,9 +376,7 @@ def _scan_markdown(root, main):
         files.append({'path': path.relative_to(root).as_posix() if path else name, 'role': role,
                       'found': bool(path), **({} if path else {'effect': effect})})
     return {'main': relative, 'read_files': {relative: digest(main.read_bytes())}, 'included_files': files,
-            'macros': _macros(text), 'equations': equations, 'instruction_like_text': [
-                {'file': relative, 'line_start': (line := _line(raw, m.start())),
-                 'text': raw.split('\n')[line - 1].strip()[:300]} for m in INSTRUCTION_RE.finditer(raw)]}
+            'macros': _macros(text), 'equations': equations, 'instruction_like_text': _instructions(relative, raw)}
 
 
 def _only_macros(content):
@@ -481,7 +498,7 @@ def file_findings(data):
         findings.append(finding('IN-05', 'warning', f'{name} was not compared with the main document. '
                                 + (data.get('pdf_problem') or 'If it is another version of it, give '
                                    'both files the same name')))
-    findings += _conversion_findings(data)
+    findings += _conversion_findings(data) + code_source.file_findings(data)
     for t in data['instruction_like_text']:
         findings.append(finding('IN-08', 'warning', f'{t["file"]}, {_at(t)}, contains '
                                 f'text that looks like an instruction to a computer: "{t["text"]}". '
@@ -581,7 +598,9 @@ def check_inventory(root, open_pdf=True):
                                     f'whether the file "{file["path"]}" was found'))
     if 'pdf' in data:
         findings += _check_pages(data, inventory, paged)
-    if 'converted' in data or format_of(data['main']) == 'markdown':
+    if 'code' in data:
+        findings += code_source.check_functions(data, located)
+    if 'converted' in data or format_of(data['main']) in ('markdown', 'code'):
         findings += _check_original(data, inventory)
     findings += _check_differences(inventory, set(ids), kind_of(data['main']))
     return findings

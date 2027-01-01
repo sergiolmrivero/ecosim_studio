@@ -27,6 +27,8 @@ A local web application for [ABMEcoSim](https://pypi.org/project/ABMEcoSim/) mod
 4. **From a model document**: supply a macroeconomic model as LaTeX, Markdown, PDF, Word or ODT, and let Claude agents
    turn it into a specification that you approve, and then into a verified Python model. See
    [below](#from-a-model-document-to-a-model).
+5. **From the code of a model**: let a Claude agent write the specification of an imported model that has no
+   document. See [below](#from-the-code-of-an-imported-model-to-a-specification).
 
 The interface is in English or Portuguese; choose the language at the top right. Names and texts of your
 model stay as you wrote them.
@@ -158,6 +160,25 @@ ecosimstudio check code path/to/project                 # also: document, spec, 
 ecosimstudio run path/to/project --runs 20 --periods 100
 ```
 
+### From the code of an imported model to a specification
+
+A model that you have imported, and that was not made from a document, can get a specification too. On the tab
+*Code* choose **Write a specification from this code…**. EcoSimStudio makes a new project (`<name>_spec`) with a copy
+of the Python files and of the chosen model and scenarios files. **The imported project is not changed.** In the new
+project the nine steps are the same, with the code in the place of the document:
+
+- Each item of the specification names the file and line that it comes from, and the tab *Document* shows them.
+- The program lists all functions, agent types, numbers of agents and parameters itself. It does not accept a reading
+  that leaves out a function, or a parameter with another value, without a question to you (IN-11, IN-12).
+- It checks that nothing was passed over, but not whether each rule was understood correctly: compare the items with
+  the code beside them.
+- The specification has a fixed format, for example three rules of matching. Where your code does something else, you
+  are asked. A model with many rules of its own gives many questions.
+- You can stop at the specification. If you go on, the code that is generated is new and belongs to the new project.
+- Tests, results and the README of the model are not copied. Code and files are sent to Anthropic only after you agree.
+
+On the command line: `ecosimstudio from-code path/to/model path/to/new_project`, then the steps above.
+
 ### Projects written for EcoSimpy
 
 Since version 0.1.0 the application uses ABMEcoSim, the new name of EcoSimpy; the functions are the
@@ -248,6 +269,7 @@ ecosim_studio/
 │   ├── codegen_templates.json  text of the skeletons (code lines, comments, messages)
 │   ├── migrate.py         conversion of projects written for EcoSimpy
 │   ├── documents.py, markdown.py, pdf.py, word.py  model documents: files, equations, page images, conversion
+│   ├── code_source.py     the code of an imported model in the place of a document
 │   ├── calibration/       values, steady state and parameter sweeps
 │   ├── workflow.py        the nine stages from a document to a model
 │   ├── revision.py, corrections.py, values.py  changes: edited functions, equations, values
