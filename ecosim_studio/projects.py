@@ -374,7 +374,10 @@ def _clean_vars(entities):
 
 def clean_scenarios(data):
     """Normalize a scenarios definition and drop the repeated var_name fields."""
-    scenarios = normalize_scenarios_defs(data)
+    try:
+        scenarios = normalize_scenarios_defs(data)
+    except ValueError as error:  # a timed change that is not well formed
+        raise StudioError(f'The scenario file is not valid: {error}') from None
     if not isinstance(scenarios, dict):
         raise StudioError('The scenario file must be a JSON object')
     for scenario in scenarios['scenarios'].values():

@@ -13,7 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import __version__, codegen, migrate, values, workflow, workflow_routes
+from . import __version__, codegen, migrate, phases, scenario_check, values, workflow, workflow_routes
 from .project import ProjectError, is_spec_project
 from .projects import DISTRIBUTIONS, StudioError, Workspace, convert_var_dists, test_distribution
 from .results import Executions
@@ -154,6 +154,11 @@ def save_model(studio, q, body, project):
     return {'saved': path, **p.read_model(body.get('file'))}
 
 
+@route('POST', '/api/projects/<project>/phases/check')
+def check_phases(studio, q, body, project):
+    return phases.check(studio.workspace.project(project).path, body.get('model'))
+
+
 @route('GET', '/api/projects/<project>/scenarios')
 def read_scenarios(studio, q, body, project):
     return studio.workspace.project(project).read_scenarios(q.get('file', 'scenarios.json'))
@@ -164,6 +169,11 @@ def save_scenarios(studio, q, body, project):
     p = studio.workspace.project(project)
     path = _save_values(p, 'scenarios', body) or p.save_scenarios(body.get('file'), body.get('data'))
     return {'saved': path, **p.read_scenarios(body.get('file'))}
+
+
+@route('POST', '/api/projects/<project>/scenarios/check')
+def check_scenarios(studio, q, body, project):
+    return scenario_check.check(body.get('data'), body.get('model'))
 
 
 @route('GET', '/api/distributions')
