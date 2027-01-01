@@ -69,6 +69,11 @@ pip install -r requirements.txt
 python run_studio.py --open      # workspace in ./workspace, next to run_studio.py
 ```
 
+**Inside VS Code:** open this folder, choose the Python interpreter where ABMEcoSim is installed, and press
+<kbd>F5</kbd> (*EcoSimStudio (VS Code browser)*). The Studio starts in the terminal and opens in a tab of the
+editor. Put options such as `--port` in `args` of `.vscode/launch.json`. This needs the Python extension and a
+recent VS Code with the integrated browser.
+
 ## From a model document to a model
 
 Choose **Start from a model document**, find your `.tex`, `.md`, `.docx`, `.odt` or PDF file, or a ZIP archive with included files, with

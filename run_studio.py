@@ -6,6 +6,8 @@
     python run_studio.py --import ../../models/Kaldor_Schumpeter   # copy the project
     python run_studio.py --link   ../../models/Kaldor_Schumpeter   # edit in place
 
+In VS Code, F5 starts it and opens it in a tab of the editor (.vscode/launch.json).
+
 The workspace defaults to ./workspace next to this file. Once installed with
 pip, use the ``ecosim-studio`` command instead (workspace in the current folder).
 """
