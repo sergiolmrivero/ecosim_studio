@@ -231,6 +231,15 @@ table.data tr.active td { background: var(--series-1-wash); }
 table.data tr.test-row td { border-bottom: 1px solid var(--grid); background: var(--surface-2); }
 table.data .num { text-align: right; font-variant-numeric: tabular-nums; }
 .col-narrow { width: 1%; white-space: nowrap; }
+table.phases td select, table.phases .chips select { width: auto; }
+table.phases td input:not([type]) { min-width: 170px; font-family: var(--mono); }
+.phase-buttons { white-space: nowrap; width: 1%; }
+.phase-result { min-width: 190px; }
+.phase-error { color: var(--critical-text); }
+.phase-warning { color: var(--text-secondary); }
+.phase-warning::before { content: "⚠ "; }
+.phase-error::before { content: "✗ "; }
+.phase-good { color: var(--good-text); }
 .table-wrap { overflow-x: auto; }
 .var-filter { width: 220px; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }

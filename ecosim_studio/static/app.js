@@ -119,7 +119,8 @@
   };
   const STAT_LABELS = { mean: say('mean'), sum: say('sum'), median: say('median'), std: say('standard deviation'), min: say('minimum'), max: say('maximum') };
   const STATE_LABELS = { starting: say('starting'), running: say('running'), done: say('completed'), error: say('error'), cancelled: say('cancelled'), limit_reached: say('stopped at its limit') };
-  const SCHEDULE_TYPES = ['MixedSchedule', 'PoolSchedule', 'EventSchedule', 'Schedule'];
+  const SCHEDULE_TYPES = ['MixedSchedule', 'PhaseSchedule', 'PoolSchedule', 'EventSchedule', 'Schedule'];
+  const PHASE_KEYS = ['phases', 'first_step', 'phase_log'];  // only PhaseSchedule accepts them
 
   // a project made from a model document: its specification decides the structure
   const ALL = '__all__', MAX_LINES = 8;  // the dashboard compares up to 8 scenarios in one chart
@@ -142,6 +143,7 @@
 
   function markDirty(kind) {
     S[kind].dirty = true;
+    if (kind === 'scen') checkScenarios();
     const badge = $(`#${kind}-dirty`);
     if (badge) badge.classList.remove('hidden');
   }
@@ -548,8 +550,9 @@
     const m = S.model.data;
     if (!m) { panel.appendChild(h('p', { class: 'muted', text: fromSpec() ? say('This file is written when the code is generated, after you have approved the specification.') : say('No model file. Use New file.') })); return; }
     if (S.model.json) { panel.appendChild(jsonEditor('model')); return; }
-    const dirty = () => markDirty('model');
-    const rerender = () => { dirty(); renderModel(); };
+    const phaseForms = [];
+    const dirty = () => { markDirty('model'); checkPhases(phaseForms); };
+    const rerender = () => { markDirty('model'); renderModel(); };
     const textField = (label, key) => h('label', { class: 'field' }, h('span', { text: label }),
       h('input', { value: m[key] || '', on: { input: (e) => { m[key] = e.target.value; dirty(); } } }));
 
@@ -580,12 +583,17 @@
           m.schedule = renameKey(m.schedule, name, n); rerender();
         } } })),
         h('td', {}, select(SCHEDULE_TYPES.includes(def.schedule_type) ? SCHEDULE_TYPES : [def.schedule_type, ...SCHEDULE_TYPES],
-          def.schedule_type, (v) => { def.schedule_type = v; dirty(); })),
+          def.schedule_type, (v) => { changeScheduleType(def, v); rerender(); })),
         h('td', { class: 'col-narrow' }, h('button', { class: 'btn ghost small danger', type: 'button', text: say('Remove'),
           disabled: Object.keys(m.schedule).length < 2, on: { click: () => { delete m.schedule[name]; rerender(); } } }))));
     });
     panel.appendChild(h('div', { class: 'card' }, h('h3', {}, say('Schedule'), h('span', { class: 'muted small', text: say('the simulation uses the schedule defined here') })),
       h('table', { class: 'data' }, h('thead', {}, h('tr', {}, h('th', { text: say('Name') }), h('th', { text: say('Type') }), h('th'))), schedBody)));
+    Object.entries(m.schedule).filter(([, def]) => def.schedule_type === 'PhaseSchedule').forEach(([name, def]) => {
+      const form = phaseForm(name, def, dirty);
+      phaseForms.push(form);
+      panel.appendChild(form.card);
+    });
 
     // spaces
     const spaceBody = h('tbody');
@@ -596,6 +604,7 @@
           if (!validName(n) || (n !== name && n in m.spaces)) { e.target.classList.add('invalid'); return; }
           m.spaces = renameKey(m.spaces, name, n);
           Object.values(m.agents).forEach((a) => { if (a.agent_spaces && name in a.agent_spaces) a.agent_spaces = renameKey(a.agent_spaces, name, n); });
+          Object.values(m.schedule).forEach((s) => phasesOf(s).forEach((p) => { if (p && p.space === name) p.space = n; }));
           rerender();
         } } })),
         h('td', {}, h('input', { value: def.space_type || name, 'aria-label': say('Space class'), on: { input: (e) => { def.space_type = e.target.value.trim(); dirty(); } } })),
@@ -624,7 +633,9 @@
           if (!validName(n) || (n !== prefix && n in m.agents)) { e.target.classList.add('invalid'); return; }
           m.agents = renameKey(m.agents, prefix, n); rerender();
         } } })),
-        h('td', {}, h('input', { value: def.agent_type || prefix, 'aria-label': say('Agent class'), on: { input: (e) => { def.agent_type = e.target.value.trim(); dirty(); } } })),
+        h('td', {}, h('input', { value: def.agent_type || prefix, 'aria-label': say('Agent class'), on: {
+          input: (e) => { def.agent_type = e.target.value.trim(); dirty(); },
+          change: () => phaseForms.forEach((form) => form.draw()) } })),
         h('td', { style: 'width:110px', 'data-value': true }, h('input', { type: 'number', min: 0, step: 1, value: def.no_of_agents, 'aria-label': say('Number of agents'),
           on: { input: (e) => { def.no_of_agents = parseInt(e.target.value || '0', 10); dirty(); } } })),
         h('td', { class: 'col-narrow' }, h('input', { type: 'checkbox', checked: !!def.has_observer, 'aria-label': say('Has observer'),
@@ -647,6 +658,177 @@
         rerender();
       } } })));
     lockStructure(panel);
+    checkPhases(phaseForms, 0);
+  }
+
+  // ------------------------------------------------------------------
+  // phases of a PhaseSchedule
+  // ------------------------------------------------------------------
+  const phasesOf = (def) => (Array.isArray(def.phases) ? def.phases : []);
+  const phaseKeysOf = new WeakMap();  // kept while another type is chosen, so that nothing typed is lost
+
+  function changeScheduleType(def, type) {
+    if (def.schedule_type === 'PhaseSchedule') {
+      phaseKeysOf.set(def, Object.fromEntries(PHASE_KEYS.filter((k) => k in def).map((k) => [k, def[k]])));
+      PHASE_KEYS.forEach((k) => delete def[k]);
+    }
+    def.schedule_type = type;
+    if (type === 'PhaseSchedule') Object.assign(def, { phases: [] }, phaseKeysOf.get(def));
+  }
+
+  let phaseTimer = null, phaseRequest = 0;
+  /** Ask the server whether the agents, spaces and functions of the phases exist, also before saving. */
+  function checkPhases(forms, delay) {
+    clearTimeout(phaseTimer);
+    const request = ++phaseRequest;
+    if (!forms.length) return;
+    phaseTimer = setTimeout(async () => {
+      let answer = null, problem = null;
+      try { answer = await api('POST', projectUrl('/phases/check'), { model: S.model.data }); } catch (e) { problem = e; }
+      if (request === phaseRequest) forms.forEach((form) => form.show(answer, problem));
+    }, delay === undefined ? 300 : delay);
+  }
+
+  function phaseForm(name, def, dirty) {
+    const m = S.model.data;
+    const body = h('tbody'), summary = h('div', { class: 'small', role: 'status' });
+    const lists = h('div', { class: 'hidden' });
+    let functions = { agents: {}, spaces: {} }, results = [], answer = null;
+    const isObject = (p) => !!p && typeof p === 'object' && !Array.isArray(p);
+    const typesOf = (p) => (Array.isArray(p.agents) ? p.agents : p.agents ? [p.agents] : []);
+
+    /** Functions that every actor of the phase has. */
+    function choices(phase) {
+      if ('space' in phase) return functions.spaces[phase.space] || [];
+      const all = typesOf(phase).map((t) => functions.agents[t] || []);
+      return all.length ? all[0].filter((f) => all.every((other) => other.includes(f))) : [];
+    }
+
+    function fillLists() {
+      lists.replaceChildren(...phasesOf(def).map((p, i) => h('datalist', { id: `phase-${name}-${i}` },
+        isObject(p) ? choices(p).map((f) => h('option', { value: f })) : [])));
+    }
+
+    function change(action, focus) {
+      if (!Array.isArray(def.phases)) def.phases = [];
+      action(def.phases);
+      answer = null;  // the numbers of the findings are no longer valid
+      draw();
+      dirty();
+      const node = focus !== undefined && body.children[focus] && body.children[focus].querySelector('select, input');
+      if (node) node.focus();
+    }
+
+    function actors(phase, i) {
+      if ('space' in phase) {
+        const names = Object.keys(m.spaces);
+        return select([...(names.includes(phase.space) ? [] : [[phase.space || '', phase.space || say('(choose)')]]), ...names], phase.space,
+          (v) => { phase.space = v; fillLists(); dirty(); }, { 'aria-label': say`Space of phase ${i + 1}` });
+      }
+      const chosen = typesOf(phase);
+      const types = [...new Set([...Object.entries(m.agents).map(([prefix, a]) => a.agent_type || prefix), ...chosen])];
+      return h('div', { class: 'chips' }, types.map((t) => h('label', { class: 'group' },
+        h('input', { type: 'checkbox', checked: chosen.includes(t), on: { change: (e) => {
+          const now = typesOf(phase).filter((x) => x !== t);
+          phase.agents = e.target.checked ? [...now, t] : now;
+          fillLists(); dirty();
+        } } }), String(t))));
+    }
+
+    function row(phase, i) {
+      const last = phasesOf(def).length - 1;
+      const result = h('td', { class: 'small phase-result' });
+      results.push(result);
+      const button = (text, label, action, disabled, style) => h('button', { class: `btn ghost small${style || ''}`, type: 'button',
+        text, title: label, 'aria-label': `${label} (${i + 1})`, disabled: !!disabled, on: { click: action } });
+      const buttons = h('td', { class: 'phase-buttons' },
+        button('↑', say('Move up'), () => change((p) => p.splice(i - 1, 0, p.splice(i, 1)[0]), i - 1), i === 0),
+        button('↓', say('Move down'), () => change((p) => p.splice(i + 1, 0, p.splice(i, 1)[0]), i + 1), i === last),
+        button('+', say('Insert a phase below'), () => change((p) => p.splice(i + 1, 0, newPhase(phase)), i + 1)),
+        button(say('Remove'), say('Remove'), () => change((p) => p.splice(i, 1)), false, ' danger'));
+      if (!isObject(phase)) return h('tr', {}, h('td', { text: i + 1 }), h('td', { colspan: 4, text: JSON.stringify(phase) }), result, buttons);
+      const ofSpace = 'space' in phase;
+      return h('tr', {},
+        h('td', { class: 'num', text: i + 1 }),
+        h('td', {}, select([['agents', say('Agents')], ['space', say('Space')]], ofSpace ? 'space' : 'agents', (v) => change(() => {
+          ['agents', 'space', 'order', 'parallel'].forEach((k) => delete phase[k]);
+          if (v === 'space') phase.space = Object.keys(m.spaces)[0] || ''; else phase.agents = [];
+        }, i), { 'aria-label': say`Who acts in phase ${i + 1}` })),
+        h('td', {}, actors(phase, i)),
+        h('td', {}, h('input', { value: showValue(phase.id), list: `phase-${name}-${i}`, spellcheck: false, autocomplete: 'off',
+          placeholder: say('function'), 'aria-label': say`Function of phase ${i + 1}`,
+          on: { input: (e) => { phase.id = e.target.value.trim(); dirty(); } } })),
+        h('td', {}, ofSpace ? null : h('div', { class: 'chips' },
+          select([['random', say('random order')], ['listed', say('listed order')]], phase.order || 'random',
+            (v) => { if (v === 'random') delete phase.order; else phase.order = v; dirty(); }, { 'aria-label': say`Order of the agents in phase ${i + 1}` }),
+          h('label', { class: 'group', title: say('All agents decide first, then each one calls commit_<function>') },
+            h('input', { type: 'checkbox', checked: phase.parallel === true, on: { change: (e) => {
+              if (e.target.checked) phase.parallel = true; else delete phase.parallel;
+              dirty();
+            } } }), say('parallel')))),
+        result, buttons);
+    }
+
+    const newPhase = (like) => (isObject(like) && !('space' in like) ? { id: '', agents: [...typesOf(like)] }
+      : { id: '', space: (like && like.space) || Object.keys(m.spaces)[0] || '' });
+
+    function draw() {
+      results = [];
+      body.replaceChildren(...phasesOf(def).map(row));
+      fillLists();
+      show(answer);
+    }
+
+    function show(found, problem) {
+      if (problem) {
+        results.forEach((cell) => cell.replaceChildren());
+        summary.replaceChildren(h('span', { class: 'warn-inline', text: say('The phases could not be checked: ') + problem.message }));
+        return;
+      }
+      if (!found) { summary.textContent = say('Checking…'); return; }
+      answer = found;
+      functions = found.functions;
+      fillLists();
+      const mine = found.findings.filter((f) => f.schedule === name);
+      const line = (f) => h('div', { class: f.level === 'error' ? 'phase-error' : 'phase-warning', text: f.message });
+      results.forEach((cell, i) => {
+        const here = mine.filter((f) => f.phase === i);
+        cell.replaceChildren(...(here.length ? here.map(line) : [h('span', { class: 'phase-good', text: '✓', title: say('found in the model and in the code') })]));
+      });
+      const wrong = new Set(mine.filter((f) => f.level === 'error' && f.phase !== null).map((f) => f.phase)).size;
+      const unsure = mine.some((f) => f.level !== 'error');
+      summary.replaceChildren(...mine.filter((f) => f.phase === null).map(line),
+        ...(wrong ? [h('div', { class: 'phase-error', text: say`Phases with errors: ${wrong} of ${results.length}. The simulation does not run until they are corrected.` })]
+          : mine.length ? (unsure && results.length ? [h('div', { class: 'phase-warning', text: say('Some phases could not be verified completely.') })] : [])
+            : [h('div', { class: 'phase-good', text: say`All ${results.length} phases were found in the model and in the code.` })]));
+    }
+
+    const flag = (key, label, initial) => h('label', { class: 'group' }, h('input', { type: 'checkbox', checked: def[key] === undefined ? initial : !!def[key],
+      on: { change: (e) => { def[key] = e.target.checked; dirty(); } } }), label);
+    const EXECUTIONS = ['serial', 'two_phase', 'threads'];
+    const execution = def.execution || 'serial';
+    const card = h('div', { class: 'card' },
+      h('h3', {}, say`Phases of ${name}`, h('span', { class: 'muted small', text: say('the phases run in this order in every step; each one calls a function of the agents or of a space') })),
+      h('div', { class: 'toolbar' },
+        flag('ticks', say('Call step and update too (ticks)'), true),
+        flag('sampling', say('Record the observed variables (sampling)'), true),
+        flag('phase_log', say('Write a log of the phases'), false),
+        h('label', { class: 'group' }, say('Execution'), select(EXECUTIONS.includes(execution) ? EXECUTIONS : [execution, ...EXECUTIONS], execution,
+          (v) => { def.execution = v; dirty(); })),
+        h('label', { class: 'group' }, say('First step'), h('input', { type: 'number', min: 0, step: 1, style: 'width:80px', value: def.first_step === undefined ? 0 : def.first_step,
+          on: { input: (e) => { const n = parseInt(e.target.value, 10); if (n > 0) def.first_step = n; else delete def.first_step; dirty(); } } }))),
+      h('div', { class: 'table-wrap' }, h('table', { class: 'data phases' }, h('thead', {}, h('tr', {}, h('th', { text: '#' }), h('th', { text: say('Who acts') }),
+        h('th', { text: say('Agents or space') }), h('th', { text: say('Function (id)') }), h('th', { text: say('Options') }), h('th', { text: say('Check') }), h('th'))), body)),
+      h('div', { class: 'toolbar', style: 'margin:8px 0 0' },
+        h('button', { class: 'btn small', type: 'button', text: say('Add phase'), on: { click: () => {
+          const list = phasesOf(def); change((p) => p.push(newPhase(list[list.length - 1])), list.length);
+        } } }),
+        h('button', { class: 'btn small', type: 'button', text: say('Check again'), title: say('After a change of the code'), on: { click: () => {
+          summary.textContent = say('Checking…'); checkPhases([form], 0);
+        } } }), summary), lists);
+    const form = { card, draw, show };
+    draw();
+    return form;
   }
 
   // ------------------------------------------------------------------
@@ -835,13 +1017,30 @@
     } catch (e) { fail(e); }
   }
 
+  const HISTORY_HELP = say('How many past values to keep, for past(name, lag) and past_values(name, window). Empty: none. The number is the same in every scenario');
+
+  /** Number of past values of a variable; written in every scenario, as ABMEcoSim needs. */
+  function historyCell(v, name, key, opts) {
+    const problem = h('div', { class: 'phase-error small hidden' });
+    if (opts.view) opts.view.history.set([opts.section, key, name].join('|'), problem);
+    return h('td', { style: 'width:130px' }, h('input', { type: 'number', min: 1, step: 1, value: showValue(v.history), title: HISTORY_HELP,
+      'aria-label': say`Past values of ${name}`, on: { input: (e) => {
+        const value = e.target.validity.badInput ? null : parseValue(e.target.value);
+        const same = Object.values(S.scen.data.scenarios).map((s) => ((s[opts.section] || {})[key] || {})[name]).filter(Boolean);
+        [v, ...same].forEach((other) => { if (value === '') delete other.history; else other.history = value; });
+        markDirty('scen');
+      } } }), problem);
+  }
+
   /** Variables table of one entity: vars = {name: {var_type, var_dist, var_value, observed}} */
   function varTable(holder, key, opts) {
     const vars = holder[key];
     const observedCol = opts.observed !== false;
     const filterKey = `${S.scen.current}|${opts.id}`;
     const filter = S.scen.filters[filterKey] || '';
-    const cols = observedCol ? 6 : 5;
+    // only agents and spaces keep past values; one given to another variable is shown to be removed
+    const historyCol = observedCol || Object.values(vars).some((v) => 'history' in v);
+    const cols = 5 + (observedCol ? 1 : 0) + (historyCol ? 1 : 0);
     const rerender = () => { markDirty('scen'); renderScenarios(); };
     const body = h('tbody');
     const rows = [];
@@ -853,7 +1052,7 @@
         h('td', { style: 'width:230px' }, h('input', { value: name, class: 'mono', 'aria-label': say('Variable name'), on: { change: (e) => {
           const n = e.target.value.trim();
           if (!validName(n) || (n !== name && n in vars)) { e.target.classList.add('invalid'); toast(say('Invalid or duplicate name'), true); return; }
-          holder[key] = renameKey(vars, name, n); rerender();
+          holder[key] = renameKey(vars, name, n); if (opts.renamed) opts.renamed(name, n); rerender();
         } } })),
         h('td', { style: 'width:140px', 'data-value': true }, select([['deterministic', say('deterministic')], ['stochastic', say('stochastic')]], v.var_type || 'deterministic', (t) => {
           v.var_type = t;
@@ -864,6 +1063,7 @@
         h('td', { 'data-value': true }, dist),
         h('td', { style: 'width:150px', 'data-value': true }, h('input', { value: showValue(v.var_value), 'aria-label': say`Value of ${name}`,
           title: say('deterministic: value used; stochastic: reference value'), on: { input: (e) => { v.var_value = parseValue(e.target.value); markDirty('scen'); } } })),
+        historyCol ? historyCell(v, name, key, opts) : null,
         observedCol ? h('td', { class: 'col-narrow', style: 'text-align:center' }, h('input', { type: 'checkbox', checked: !!v.observed,
           'aria-label': say`${name} observed`, on: { change: (e) => { v.observed = e.target.checked; markDirty('scen'); } } })) : null,
         h('td', { class: 'col-narrow' }, h('span', { 'data-value': true }, testBtn), h('button', { class: 'btn ghost small danger', type: 'button', text: say('Remove'),
@@ -889,7 +1089,8 @@
           Object.values(vars).forEach((v) => { v.observed = false; }); rerender(); } } }) : null),
       h('div', { class: 'table-wrap' }, h('table', { class: 'data' }, h('thead', {}, h('tr', {},
         h('th', { text: say('Variable') }), h('th', { text: say('Type') }), h('th', { text: say('Distribution (var_dist)') }),
-        h('th', { text: say('Value (var_value)') }), observedCol ? h('th', { text: say('Observed') }) : null, h('th'))), body)),
+        h('th', { text: say('Value (var_value)') }),
+        historyCol ? h('th', { text: say('Past values (history)'), title: HISTORY_HELP }) : null, observedCol ? h('th', { text: say('Observed') }) : null, h('th'))), body)),
       h('button', { class: 'btn small', type: 'button', style: 'margin-top:8px', text: say('Add variable'), on: { click: () => {
         vars[uniqueKey(vars, 'nova_var')] = observedCol
           ? { var_type: 'deterministic', var_value: 0.0, observed: false } : { var_type: 'deterministic', var_value: 0.0 };
@@ -898,7 +1099,147 @@
       } } }));
   }
 
-  function entityBlocks(scenario, section, modelEntities, title, help) {
+  // timed changes and past values -------------------------------------
+  let scenTimer = null, scenRequest = 0;
+  /** Ask the server whether ABMEcoSim accepts the changes and the history, also before saving. */
+  function checkScenarios(delay) {
+    clearTimeout(scenTimer);
+    const request = ++scenRequest;
+    scenTimer = setTimeout(async () => {
+      const view = S.scen.view;
+      if (!view || !S.scen.data) return;
+      let findings = null, problem = null;
+      try { findings = (await api('POST', projectUrl('/scenarios/check'), { data: S.scen.data, model: S.model.data })).findings; } catch (e) { problem = e; }
+      if (request === scenRequest && view === S.scen.view) showScenarioCheck(view, findings, problem);
+    }, delay === undefined ? 300 : delay);
+  }
+
+  function showScenarioCheck(view, findings, problem) {
+    view.changes.forEach((cell) => cell.replaceChildren());
+    view.history.forEach((node) => { node.textContent = ''; node.classList.add('hidden'); });
+    view.chips.forEach((chip, name) => {
+      const wrong = (findings || []).some((f) => f.scenario === name);
+      chip.textContent = wrong ? `${name} ✗` : name;
+      chip.title = wrong ? say('This scenario has errors in its changes or past values') : '';
+    });
+    if (problem) {
+      view.summary.replaceChildren(h('div', { class: 'phase-error', text: say('The scenarios could not be checked: ') + problem.message }));
+      return;
+    }
+    const rest = [];
+    const here = findings.filter((f) => f.scenario === S.scen.current);
+    here.forEach((f) => {
+      const cell = 'change' in f ? view.changes[f.change] : view.history.get([f.section, f.entity, f.variable].join('|'));
+      if (!cell) { rest.push(f.message); return; }
+      cell.classList.remove('hidden');
+      if ('change' in f) cell.replaceChildren(h('span', { class: 'phase-error', text: f.message })); else cell.textContent = f.message;
+    });
+    view.changes.forEach((cell) => { if (!cell.children.length) cell.replaceChildren(h('span', { class: 'phase-good', text: '✓' })); });
+    view.summary.replaceChildren(...rest.map((text) => h('div', { class: 'phase-error', text })),
+      ...(findings.length ? [h('div', { class: 'phase-error', text: say`Errors in changes and past values: ${findings.length}, in ${[...new Set(findings.map((f) => f.scenario))].join(', ')}. The simulation does not run until they are corrected.` })] : []));
+  }
+
+  /** Values that change during a run: {step, agents | space, variable, value}. */
+  function changesCard(sc, view) {
+    const m = S.model.data || { spaces: {}, agents: {} };
+    const body = h('tbody');
+    const list = () => (Array.isArray(sc.changes) ? sc.changes : []);
+    const ENGINE = ['no_of_runs', 'no_of_steps', 'step_unit', 'step_interval', 'reset_each_run', 'reset_spaces_each_run', 'reset_scenario_each_run', 'common_random_numbers'];
+
+    /** {variable: value at the start} of the scenario, of a space or of an agent type. */
+    function variablesOf(target) {
+      const [kind, name] = [target.split(':')[0], target.slice(target.indexOf(':') + 1)];
+      const values = (vars) => Object.fromEntries(Object.entries(vars || {}).map(([k, v]) => [k, v.var_type === 'stochastic' ? undefined : v.var_value]));
+      if (kind === 'agents') return values((sc.agents_init || {})[name]);
+      if (kind === 'space') {
+        const init = sc.spaces_init || {};
+        return values(init[name] || init[(m.spaces[name] || {}).space_type]);
+      }
+      return { ...Object.fromEntries(Object.entries(sc.scenario_parameters || {}).filter(([k]) => !ENGINE.includes(k))),
+        ...Object.assign({}, ...Object.values(sc.scenario_variables || {}).map(values)) };
+    }
+    const targetOf = (c) => ('agents' in c ? `agents:${c.agents}` : 'space' in c ? `space:${c.space}` : 'scenario:');
+
+    const startOf = (known, variable) => (known[variable] === undefined ? 0 : known[variable]);
+    /** The value after another variable is chosen: one that was not edited follows the variable. */
+    const valueFor = (c, before, after, variable) => (c.value === startOf(before, c.variable) ? startOf(after, variable) : c.value);
+
+    function change(action, focus) {
+      const now = [...list()];
+      action(now);
+      if (now.length) sc.changes = now; else delete sc.changes;
+      draw();
+      markDirty('scen');
+      const node = focus !== undefined && body.children[focus] && body.children[focus].querySelector('input, select');
+      if (node) node.focus();
+    }
+
+    function targetSelect(c, i) {
+      const now = targetOf(c);
+      const agents = S.model.data ? Object.entries(m.agents).map(([p, a]) => a.agent_type || p) : Object.keys(sc.agents_init || {});
+      const spaces = S.model.data ? Object.keys(m.spaces) : Object.keys(sc.spaces_init || {});
+      const options = [['scenario:', say('Scenario')], ...spaces.map((s) => [`space:${s}`, say`Space ${s}`]),
+        ...[...new Set(agents)].map((t) => [`agents:${t}`, say`Every ${t}`])];
+      if (!options.some(([value]) => value === now)) options.push([now, now.slice(now.indexOf(':') + 1)]);
+      return select(options, now, (value) => change((all) => {
+        const kind = value.split(':')[0], known = variablesOf(value);
+        const variable = c.variable in known ? c.variable : Object.keys(known)[0] || '';
+        all[i] = { step: c.step, ...(kind === 'scenario' ? {} : { [kind]: value.slice(value.indexOf(':') + 1) }), variable, value: valueFor(c, variablesOf(now), known, variable) };
+      }, i), { 'aria-label': say`Owner of change ${i + 1}` });
+    }
+
+    function row(c, i) {
+      const result = h('td', { class: 'small phase-result' });
+      view.changes.push(result);
+      const button = (text, label, action, disabled, style) => h('button', { class: `btn ghost small${style || ''}`, type: 'button',
+        text, title: label, 'aria-label': `${label} (${i + 1})`, disabled: !!disabled, on: { click: action } });
+      const buttons = h('td', { class: 'phase-buttons' },
+        button('↑', say('Move up'), () => change((a) => a.splice(i - 1, 0, a.splice(i, 1)[0]), i - 1), i === 0),
+        button('↓', say('Move down'), () => change((a) => a.splice(i + 1, 0, a.splice(i, 1)[0]), i + 1), i === list().length - 1),
+        button(say('Remove'), say('Remove'), () => change((a) => a.splice(i, 1)), false, ' danger'));
+      if (!c || typeof c !== 'object') return h('tr', {}, h('td', { colspan: 5, text: JSON.stringify(c) }), result, buttons);
+      const known = variablesOf(targetOf(c));
+      const names = Object.keys(known);
+      const start = h('td', { class: 'mono muted' });
+      const showStart = () => { start.textContent = !(c.variable in known) ? '' : known[c.variable] === undefined ? say('random') : showValue(known[c.variable]); };
+      showStart();
+      const input = h('input', { value: showValue(c.value), 'aria-label': say`Value of ${c.variable}`, on: { input: (e) => {
+        c.value = parseValue(e.target.value); markDirty('scen');
+      } } });
+      return h('tr', {},
+        h('td', { style: 'width:110px' }, h('input', { type: 'number', min: 0, step: 1, value: showValue(c.step), 'aria-label': say`Period of change ${i + 1}`,
+          on: { input: (e) => { c.step = e.target.value === '' ? '' : Number(e.target.value); markDirty('scen'); } } })),
+        h('td', {}, targetSelect(c, i)),
+        h('td', {}, select([...(names.includes(c.variable) ? [] : [[c.variable || '', c.variable || say('(choose)')]]), ...names], c.variable,
+          (v) => { c.value = valueFor(c, known, known, v); c.variable = v; showStart(); input.value = showValue(c.value); markDirty('scen'); }, { class: 'mono', 'aria-label': say`Variable of change ${i + 1}` })),
+        start,
+        h('td', { 'data-value': true, style: 'width:150px' }, input),
+        result, buttons);
+    }
+
+    function draw() {
+      view.changes.length = 0;
+      body.replaceChildren(...list().map(row));
+      table.classList.toggle('hidden', !list().length);
+    }
+
+    const table = h('div', { class: 'table-wrap' }, h('table', { class: 'data' }, h('thead', {}, h('tr', {}, h('th', { text: say('From period') }),
+      h('th', { text: say('Of') }), h('th', { text: say('Variable') }), h('th', { text: say('Value at the start') }), h('th', { text: say('New value') }),
+      h('th', { text: say('Check') }), h('th'))), body));
+    draw();
+    return h('div', { class: 'card' }, h('h3', {}, say('Changes during the run'), h('span', { class: 'muted small', text: 'changes' })),
+      h('p', { class: 'muted small', text: say('Each value changes at the start of its period, before anything else in it, and keeps the new value. Periods are counted from 0. '
+        + 'Changes of the same period are made in the order of this list.') }),
+      table, h('button', { class: 'btn small', type: 'button', style: 'margin-top:8px', text: say('Add change'), on: { click: () => {
+        const all = list(), last = all[all.length - 1];
+        const target = last && typeof last === 'object' ? targetOf(last) : 'scenario:';
+        const known = variablesOf(target), variable = Object.keys(known)[0] || '', kind = target.split(':')[0];
+        change((a) => a.push({ step: last && Number.isInteger(last.step) ? last.step : 1, ...(kind === 'scenario' ? {} : { [kind]: target.slice(target.indexOf(':') + 1) }),
+          variable, value: startOf(known, variable) }), all.length);
+      } } }));
+  }
+
+  function entityBlocks(scenario, section, modelEntities, title, help, view) {
     // modelEntities: [{name, type}] -> blocks keyed by name or type (name first, as ABMEcoSim)
     const init = scenario[section] || (scenario[section] = {});
     const keys = Object.keys(init);
@@ -913,7 +1254,10 @@
           h('span', { class: 'spacer' }),
           inModel ? null : h('button', { class: 'btn ghost small danger', type: 'button', text: say('Remove block'),
             on: { click: () => { delete init[key]; markDirty('scen'); renderScenarios(); } } })),
-        varTable(init, key, { id: `${section}.${key}` })));
+        varTable(init, key, { id: `${section}.${key}`, section, view, renamed: (from, to) => (Array.isArray(scenario.changes) ? scenario.changes : []).forEach((c) => {
+          const owners = section === 'agents_init' ? [key] : modelEntities.filter((e) => e.name === key || (e.type === key && !(e.name in init))).map((e) => e.name);
+          if (c && c.variable === from && owners.includes(section === 'agents_init' ? c.agents : c.space)) c.variable = to;
+        }) })));
     });
     missing.forEach((e) => cards.push(h('div', { class: 'card' },
       h('h3', {}, `${title} ${e.name}`, h('span', { class: 'muted small', text: help })),
@@ -926,12 +1270,14 @@
   function renderScenarios() {
     const panel = $('#tab-scenarios');
     panel.replaceChildren();
+    S.scen.view = null;
     if (!S.info) return;
     panel.appendChild(fileToolbar('scen'));
     const d = S.scen.data;
     if (!d) { panel.appendChild(h('p', { class: 'muted', text: fromSpec() ? say('This file is written when the code is generated, after you have approved the specification.') : say('No scenario file. Use New file.') })); return; }
     if (S.scen.json) { panel.appendChild(jsonEditor('scen')); return; }
     const scenarios = d.scenarios || (d.scenarios = {});
+    const view = { changes: [], history: new Map(), chips: new Map(), summary: h('div', { class: 'small', role: 'status' }) };
     const rerender = () => { markDirty('scen'); renderScenarios(); };
     panel.appendChild(h('p', { class: 'muted small', text: S.model.data
       ? say`Spaces and agents come from the model open in the Model tab (${S.model.file}).`
@@ -945,9 +1291,12 @@
         on: { click: convertExpressions } })));
 
     panel.appendChild(h('div', { class: 'toolbar' }, h('span', { class: 'label', text: say('Scenarios') }),
-      h('div', { class: 'chips' }, Object.keys(scenarios).map((name) => h('button', {
-        class: 'chip' + (name === S.scen.current ? ' active' : ''), type: 'button', text: name,
-        on: { click: () => { S.scen.current = name; renderScenarios(); } } }))),
+      h('div', { class: 'chips' }, Object.keys(scenarios).map((name) => {
+        const chip = h('button', { class: 'chip' + (name === S.scen.current ? ' active' : ''), type: 'button', text: name,
+          on: { click: () => { S.scen.current = name; renderScenarios(); } } });
+        view.chips.set(name, chip);
+        return chip;
+      })),
       fromSpec() ? null : h('button', { class: 'btn small', type: 'button', text: say('New'), on: { click: () => {
         const n = uniqueKey(scenarios, 'Scenario'); scenarios[n] = emptyScenario(); S.scen.current = n; rerender();
       } } }),
@@ -965,18 +1314,21 @@
         delete scenarios[S.scen.current]; S.scen.current = Object.keys(scenarios)[0]; rerender();
       } } })));
 
+    panel.appendChild(view.summary);
     const sc = scenarios[S.scen.current];
     if (!sc) return;
     const params = sc.scenario_parameters || (sc.scenario_parameters = {});
     const std = [['no_of_runs', say('Number of replicas'), 'number'], ['no_of_steps', say('Number of periods'), 'number'],
       ['step_interval', say('Period interval'), 'number'], ['step_unit', say('Period unit'), 'text'],
-      ['reset_each_run', say('Reset agents on each replica'), 'checkbox']];
+      ['reset_each_run', say('Reset agents on each replica'), 'checkbox'],
+      ['reset_spaces_each_run', say('Reset spaces on each replica'), 'checkbox'],
+      ['reset_scenario_each_run', say('Reset scenario values on each replica'), 'checkbox']];
     const stdKeys = std.map((s) => s[0]);
     const extra = Object.fromEntries(Object.entries(params).filter(([k]) => !stdKeys.includes(k)));
     panel.appendChild(h('div', { class: 'card' }, h('h3', {}, say('Scenario parameters'), h('span', { class: 'muted small', text: 'scenario_parameters' })),
       h('div', { class: 'grid-2' }, std.map(([key, label, type]) => type === 'checkbox'
         ? h('label', { class: 'group', style: 'align-self:end' }, h('input', { type: 'checkbox', checked: !!params[key],
-          on: { change: (e) => { params[key] = e.target.checked; markDirty('scen'); } } }), label)
+          on: { change: (e) => { params[key] = e.target.checked; markDirty('scen'); } } }), label, h('span', { class: 'muted small', text: ` ${key}` }))
         : h('label', { class: 'field', 'data-value': key === 'no_of_runs' || key === 'no_of_steps' }, h('span', { text: label }), h('input', { type, value: showValue(params[key]),
           min: type === 'number' ? 0 : undefined, on: { input: (e) => {
             params[key] = type === 'number' ? Number(e.target.value) : e.target.value; markDirty('scen');
@@ -988,28 +1340,23 @@
         structural ? rerender() : markDirty('scen');
       }, { addLabel: say('Add parameter'), newKey: 'parameter' })));
 
-    if ((sc.changes || []).length) {
-      panel.appendChild(h('div', { class: 'card' }, h('h3', {}, say('Changes during the run'), h('span', { class: 'muted small', text: 'changes' })),
-        h('table', { class: 'data' }, h('thead', {}, h('tr', {}, h('th', { text: say('Variable') }), h('th', { text: say('From period') }), h('th', { text: say('Value') }))),
-          h('tbody', {}, sc.changes.map((c) => h('tr', {},
-            h('td', { class: 'mono', text: [c.agents || c.space, c.variable].filter(Boolean).join('.') }), h('td', { text: String(c.step) }),
-            h('td', { 'data-value': true }, h('input', { value: showValue(c.value), 'aria-label': say`Value of ${c.variable}`, on: { input: (e) => {
-              c.value = parseValue(e.target.value); markDirty('scen');
-            } } }))))))));
-    }
+    if (!fromSpec() || (sc.changes || []).length) panel.appendChild(changesCard(sc, view));
 
     const sv = sc.scenario_variables || (sc.scenario_variables = {});
     if (!sv.Scenario) sv.Scenario = {};
     panel.appendChild(h('div', { class: 'card' }, h('h3', {}, say('Scenario variables'),
       h('span', { class: 'muted small', text: say('scenario_variables.Scenario — read as scenario.<name>') })),
-      varTable(sv, 'Scenario', { id: 'scenario_variables', observed: false })));
+      varTable(sv, 'Scenario', { id: 'scenario_variables', section: 'scenario_variables', observed: false, view,
+        renamed: (from, to) => (Array.isArray(sc.changes) ? sc.changes : []).forEach((c) => { if (c && c.variable === from && !('agents' in c) && !('space' in c)) c.variable = to; }) })));
 
     const m = S.model.data || { spaces: {}, agents: {} };
     const spaces = Object.entries(m.spaces).map(([name, s]) => ({ name, type: s.space_type || name }));
     const agentTypes = [...new Map(Object.entries(m.agents).map(([p, a]) => [a.agent_type || p, { name: a.agent_type || p, type: a.agent_type || p }])).values()];
-    entityBlocks(sc, 'spaces_init', spaces, say('Space'), say('no variables in spaces_init')).forEach((c) => panel.appendChild(c));
-    entityBlocks(sc, 'agents_init', agentTypes, say('Agent'), say('no variables in agents_init')).forEach((c) => panel.appendChild(c));
+    entityBlocks(sc, 'spaces_init', spaces, say('Space'), say('no variables in spaces_init'), view).forEach((c) => panel.appendChild(c));
+    entityBlocks(sc, 'agents_init', agentTypes, say('Agent'), say('no variables in agents_init'), view).forEach((c) => panel.appendChild(c));
     lockStructure(panel);
+    S.scen.view = view;
+    checkScenarios(0);
   }
 
   function render(kind) { if (kind === 'model') renderModel(); else renderScenarios(); }
