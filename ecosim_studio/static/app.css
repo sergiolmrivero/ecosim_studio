@@ -421,6 +421,13 @@ span.formula { display: inline; }
 body.has-job main { padding-bottom: 120px; }
 body.has-job #toasts { bottom: 70px; }
 
+/* Notebook tab */
+.notebook.hidden { display: none; }
+.notebook-frame { display: block; width: 100%; height: calc(100vh - 210px); min-height: 460px; border: 1px solid var(--border);
+  border-radius: 8px; background: #ffffff; }
+.notebook-command { background: var(--surface-2); padding: 10px 12px; border-radius: 6px; white-space: pre-wrap; word-break: break-all;
+  font-family: var(--mono); font-size: 13px; user-select: all; }
+
 /* Document tab */
 .two-columns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; align-items: start; }
 .with-button { display: flex; gap: 8px; }

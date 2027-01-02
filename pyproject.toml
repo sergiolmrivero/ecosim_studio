@@ -49,6 +49,11 @@ claude = [
     "mcp>=2.4,<3",
     "pypdfium2>=5.16,<6",
 ]
+notebook = [
+    "ipykernel",
+    "jupyterlab>=4.4,<5",
+    "matplotlib",
+]
 
 [project.scripts]
 ecosim-studio = "ecosim_studio.cli:main"
@@ -80,6 +85,7 @@ ecosim_studio = [
     "static/vendor/katex/*",
     "static/vendor/katex/fonts/*",
     "codegen_templates.json",
+    "notebook_template.json",
     "schemas/*.json",
     "model_template/**/*.py",  # copied into model projects; not a package of this program
     "claude/*",

@@ -605,3 +605,18 @@ class Executions:
                 for batch in file.iter_batches(batch_size=CSV_ROWS):
                     yield batch.to_pandas().to_csv(index=False, header=False)
         return texts()
+
+
+def start_checked(executions, project, model_file='model.json', scenarios_file='scenarios.json', seed=42,
+                  label='', **options):
+    """Start a run that the user asked for, or raise the reason why it cannot run."""
+    from . import migrate
+    from .project import is_spec_project
+    problem = migrate.run_problem(project.path)
+    if problem:
+        raise StudioError(problem)
+    if is_spec_project(project.path):  # generated code: checked, permitted and limited
+        from .tools import MEMORY_GB, Toolbox
+        Toolbox(project.path).run_obstacles()
+        options['memory_limit'] = MEMORY_GB
+    return executions.start(project, model_file, scenarios_file, seed, label, options)

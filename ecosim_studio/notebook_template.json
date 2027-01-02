@@ -1,0 +1,48 @@
+{
+  "_about": "Cells of the notebook that the Notebook tab writes for each project (lab.py). {{project}} is its name.",
+  "cells": [
+    {"type": "markdown", "lines": [
+      "# {{project}}: run all scenarios",
+      "",
+      "Run the cells from top to bottom with <kbd>Shift</kbd>+<kbd>Enter</kbd>. The notebook is yours: change it as you like, EcoSimStudio does not write to it again.",
+      "",
+      "Each run is saved as an execution of the project, which the tabs *Execution* and *Dashboard* show too."]},
+    {"type": "code", "lines": [
+      "from ecosim_studio.notebook import Model",
+      "",
+      "model = Model()",
+      "model.scenarios()"]},
+    {"type": "markdown", "lines": [
+      "## Run the model",
+      "",
+      "This uses the runs and periods of the scenarios file. For a quick test, write for example `model.run(runs=2, periods=50)`; for a single scenario, `model.run('name of the scenario')`. To stop a run, interrupt the cell (■).",
+      "",
+      "To read an earlier execution instead of running the model again, use `execution = model.open()`."]},
+    {"type": "code", "lines": [
+      "execution = model.run(seed=42)",
+      "execution.observers()"]},
+    {"type": "markdown", "lines": [
+      "## Results over time",
+      "",
+      "Lines are the mean of the runs, and bands go from the 10th to the 90th percentile of the runs. Choose another economic agent or space, or variables: `execution.plot('name', ['variable'], stat='sum', first_period=100)`."]},
+    {"type": "code", "lines": [
+      "observers = execution.observers()",
+      "name = 'Whole_Economy' if 'Whole_Economy' in observers else list(observers)[-1]",
+      "execution.plot(name)"]},
+    {"type": "markdown", "lines": [
+      "## Comparison of the scenarios",
+      "",
+      "Mean over periods and runs. `FIRST_PERIOD` leaves out the periods in which the model moves away from its initial values."]},
+    {"type": "code", "lines": [
+      "FIRST_PERIOD = 0",
+      "",
+      "table = execution.series(name)",
+      "table = table[table['step'] - table['step'].min() >= FIRST_PERIOD]",
+      "table.drop(columns=['run', 'step']).groupby('scenario', sort=False).mean().T"]},
+    {"type": "markdown", "lines": [
+      "## Your own analysis",
+      "",
+      "`execution.data('name', ['variable'])` gives the value of every agent in every period as a pandas table."]},
+    {"type": "code", "lines": [""]}
+  ]
+}

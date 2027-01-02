@@ -1,6 +1,6 @@
 /* EcoSimStudio - web app (no build step, no dependencies).
  * Tabs: Model (model.json), Scenarios (scenarios.json), Code (skeletons),
- * Execution (runs) and Dashboard (results of one execution).
+ * Execution (runs) and Dashboard (results of one execution). The Notebook tab is in notebook.js.
  */
 (function () {
   'use strict';
@@ -194,6 +194,7 @@
     renderRun();
     await refreshExecutions();
     renderDashboard();
+    if (window.NotebookTab && $('#tab-notebook').classList.contains('active')) window.NotebookTab.load().catch(fail);
     if (window.SpecTab) await window.SpecTab.opened();
     if (offer && S.migration.needed) offerMigration().catch(fail);
   }
@@ -1596,7 +1597,12 @@
     if (location.hash.slice(1) !== name) history.replaceState(null, '', `#${name}`);  // a reload opens the same tab
     if (name === 'code') renderCode();
     if (name === 'run' && S.project) refreshInfo().then(() => { renderRun(); return refreshExecutions(); }).catch(fail);
-    if (name === 'dashboard') renderDashboard();
+    if (name === 'dashboard') {
+      renderDashboard();
+      // a notebook may have run the model
+      if (S.project && window.NotebookTab && window.NotebookTab.used()) refreshExecutions().then(renderDashboard).catch(fail);
+    }
+    if (name === 'notebook' && window.NotebookTab) window.NotebookTab.load().catch(fail);
     if (['document', 'spec', 'verification'].includes(name) && window.SpecTab && S.project) window.SpecTab.load().catch(fail);
     if (name === 'model') refreshFileTab('model');
     if (name === 'scenarios') refreshFileTab('scen');
@@ -2008,6 +2014,7 @@
         S.scen.dirty = false;
         S.project = null;
         localStorage.removeItem('studio.project');
+        if (window.NotebookTab) window.NotebookTab.forget(name);
         toast(say`Project ${name} deleted`);
         await loadProjects();
       } catch (e) { fail(e); }

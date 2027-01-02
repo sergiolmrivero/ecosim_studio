@@ -24,6 +24,9 @@ Aplicação web local para modelos [ABMEcoSim](https://pypi.org/project/ABMEcoSi
    - CSV agregado ou bruto;
    - *Comparar todos os cenários*: uma linha por cenário e uma tabela das diferenças, com intervalo de 95%.
 
+   A aba **Notebook** executa o modelo e analisa os resultados em Python, com o JupyterLab dentro do
+   aplicativo. Veja [abaixo](#notebook).
+
 4. **A partir de um documento do modelo**: forneça um modelo macroeconômico em LaTeX, Markdown, PDF, Word ou ODT, e
    agentes Claude o transformam em uma especificação, que você aprova, e depois em um modelo Python
    verificado. Veja [abaixo](#de-um-documento-a-um-modelo).
@@ -41,6 +44,7 @@ Usa só a biblioteca padrão do Python, mais o que o ABMEcoSim já exige (numpy,
 ```bash
 pip install ecosim-studio             # instala também o ABMEcoSim, numpy, pandas e pyarrow
 pip install "ecosim-studio[claude]"   # opcional: com os agentes Claude, cerca de 150 MB a mais
+pip install "ecosim-studio[notebook]" # opcional: com o JupyterLab, para a aba Notebook
 ```
 
 ## Executar
@@ -72,6 +76,31 @@ python run_studio.py --open      # workspace em ./workspace, ao lado do run_stud
 <kbd>F5</kbd> (*EcoSimStudio (VS Code browser)*). O Studio inicia no terminal e abre numa aba do editor. Coloque
 opções como `--port` em `args` do `.vscode/launch.json`. Isso exige a extensão Python e um VS Code recente, com o
 navegador integrado.
+
+## Notebook
+
+A aba **Notebook** abre o JupyterLab para o projeto. Na primeira vez, o EcoSimStudio grava
+`notebooks/run_scenarios.ipynb`, que executa todos os cenários, desenha os resultados e compara os cenários. Depois disso
+o arquivo é seu e não é gravado de novo.
+
+```python
+from ecosim_studio.notebook import Model
+
+model = Model()
+execution = model.run()                              # todos os cenários, como no arquivo de cenários
+execution = model.run('Scenario1', runs=2, periods=50, seed=7)
+execution = model.open()                             # ou a execução anterior mais recente
+execution.plot('Firm', ['price'], first_period=100)  # média das réplicas, percentis 10 a 90
+execution.series('Firm', ['price'], stat='sum')      # pandas: uma linha por cenário, réplica e período
+execution.data('Firm', ['price'])                    # pandas: uma linha por agente, réplica e período
+```
+
+- Uma execução feita no notebook é como qualquer outra: as abas Execução e Painel a mostram, e um modelo feito a partir
+  de uma especificação precisa das mesmas verificações e permissões. Interromper a célula para a execução.
+- O JupyterLab é opcional. Se ele faltar, a aba mostra o comando que o instala.
+- Ele começa quando a aba é aberta e termina com o EcoSimStudio, ou com **Parar o Jupyter**. Salve antes o notebook.
+- Um notebook pode executar qualquer programa. Por isso o JupyterLab só atende o seu computador e tem uma chave secreta
+  própria, e a aba não é oferecida quando o EcoSimStudio é iniciado com `--host` para outros computadores.
 
 ## De um documento a um modelo
 
@@ -275,6 +304,9 @@ ecosim_studio/
 │   ├── revision.py, corrections.py, values.py  mudanças: funções editadas, equações, valores
 │   ├── runner.py          executa uma simulação num subprocesso
 │   ├── results.py         execuções (início, estado, cancelamento) e dados do dashboard
+│   ├── lab.py             JupyterLab da aba Notebook
+│   ├── notebook.py        executa um modelo e lê os resultados em um notebook
+│   ├── notebook_template.json  células do notebook de um projeto novo
 │   └── static/            páginas em JavaScript puro; i18n/ contém as traduções;
 │                          vendor/katex desenha as equações (licença MIT)
 ├── tests/                 python -m unittest discover -s tests -v

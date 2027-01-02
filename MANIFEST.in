@@ -1,6 +1,7 @@
 include LICENSE README.md README.pt-BR.md
 recursive-include ecosim_studio/static *
 include ecosim_studio/codegen_templates.json
+include ecosim_studio/notebook_template.json
 recursive-include ecosim_studio/schemas *.json
 recursive-include ecosim_studio/model_template *.py
 recursive-include ecosim_studio/claude *
