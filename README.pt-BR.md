@@ -24,9 +24,14 @@ Aplicação web local para modelos [ABMEcoSim](https://pypi.org/project/ABMEcoSi
    - CSV agregado ou bruto;
    - *Comparar todos os cenários*: uma linha por cenário e uma tabela das diferenças, com intervalo de 95%.
 
+   A aba **Notebook** executa o modelo e analisa os resultados em Python, com o JupyterLab dentro do
+   aplicativo. Veja [abaixo](#notebook).
+
 4. **A partir de um documento do modelo**: forneça um modelo macroeconômico em LaTeX, Markdown, PDF, Word ou ODT, e
    agentes Claude o transformam em uma especificação, que você aprova, e depois em um modelo Python
    verificado. Veja [abaixo](#de-um-documento-a-um-modelo).
+5. **A partir do código de um modelo**: deixe um agente Claude escrever a especificação de um modelo importado que
+   não tem documento. Veja [abaixo](#do-código-de-um-modelo-importado-a-uma-especificação).
 
 A interface está em português ou inglês; escolha o idioma no alto, à direita. Os nomes e textos do seu
 modelo ficam como você os escreveu.
@@ -39,6 +44,7 @@ Usa só a biblioteca padrão do Python, mais o que o ABMEcoSim já exige (numpy,
 ```bash
 pip install ecosim-studio             # instala também o ABMEcoSim, numpy, pandas e pyarrow
 pip install "ecosim-studio[claude]"   # opcional: com os agentes Claude, cerca de 150 MB a mais
+pip install "ecosim-studio[notebook]" # opcional: com o JupyterLab, para a aba Notebook
 ```
 
 ## Executar
@@ -70,6 +76,31 @@ python run_studio.py --open      # workspace em ./workspace, ao lado do run_stud
 <kbd>F5</kbd> (*EcoSimStudio (VS Code browser)*). O Studio inicia no terminal e abre numa aba do editor. Coloque
 opções como `--port` em `args` do `.vscode/launch.json`. Isso exige a extensão Python e um VS Code recente, com o
 navegador integrado.
+
+## Notebook
+
+A aba **Notebook** abre o JupyterLab para o projeto. Na primeira vez, o EcoSimStudio grava
+`notebooks/run_scenarios.ipynb`, que executa todos os cenários, desenha os resultados e compara os cenários. Depois disso
+o arquivo é seu e não é gravado de novo.
+
+```python
+from ecosim_studio.notebook import Model
+
+model = Model()
+execution = model.run()                              # todos os cenários, como no arquivo de cenários
+execution = model.run('Scenario1', runs=2, periods=50, seed=7)
+execution = model.open()                             # ou a execução anterior mais recente
+execution.plot('Firm', ['price'], first_period=100)  # média das réplicas, percentis 10 a 90
+execution.series('Firm', ['price'], stat='sum')      # pandas: uma linha por cenário, réplica e período
+execution.data('Firm', ['price'])                    # pandas: uma linha por agente, réplica e período
+```
+
+- Uma execução feita no notebook é como qualquer outra: as abas Execução e Painel a mostram, e um modelo feito a partir
+  de uma especificação precisa das mesmas verificações e permissões. Interromper a célula para a execução.
+- O JupyterLab é opcional. Se ele faltar, a aba mostra o comando que o instala.
+- Ele começa quando a aba é aberta e termina com o EcoSimStudio, ou com **Parar o Jupyter**. Salve antes o notebook.
+- Um notebook pode executar qualquer programa. Por isso o JupyterLab só atende o seu computador e tem uma chave secreta
+  própria, e a aba não é oferecida quando o EcoSimStudio é iniciado com `--host` para outros computadores.
 
 ## De um documento a um modelo
 
@@ -155,6 +186,26 @@ ecosimstudio resolve caminho/do/projeto "agents/firm.py: Firm.plans" keep --name
 ecosimstudio check code caminho/do/projeto                 # também: document, spec, config, tests, accounting
 ecosimstudio run caminho/do/projeto --runs 20 --periods 100
 ```
+
+### Do código de um modelo importado a uma especificação
+
+Um modelo importado, que não foi feito a partir de um documento, também pode ganhar uma especificação. Na aba
+*Código*, escolha **Escrever uma especificação a partir deste código…**. O EcoSimStudio cria um novo projeto
+(`<nome>_spec`) com uma cópia dos arquivos Python e dos arquivos de modelo e de cenários escolhidos. **O projeto
+importado não é alterado.** No novo projeto os nove passos são os mesmos, com o código no lugar do documento:
+
+- Cada item da especificação indica o arquivo e a linha de onde veio, e a aba *Documento* os mostra.
+- O próprio programa lista todas as funções, os tipos de agentes, os números de agentes e os parâmetros. Não aceita
+  uma leitura que deixe de fora uma função, ou um parâmetro com outro valor, sem uma pergunta a você (IN-11, IN-12).
+- Ele verifica que nada foi esquecido, mas não se cada regra foi entendida corretamente: compare os itens com o
+  código ao lado.
+- A especificação tem um formato fixo, por exemplo três regras de encontro nos mercados. Onde o seu código faz outra
+  coisa, você é consultado. Um modelo com muitas regras próprias gera muitas perguntas.
+- Você pode parar na especificação. Se continuar, o código gerado é novo e pertence ao novo projeto.
+- Testes, resultados e o README do modelo não são copiados. O código e os arquivos só são enviados à Anthropic depois
+  que você concordar.
+
+Na linha de comando: `ecosimstudio from-code caminho/do/modelo caminho/do/novo_projeto`, e depois os passos acima.
 
 ### Projetos escritos para o EcoSimpy
 
@@ -247,11 +298,15 @@ ecosim_studio/
 │   ├── codegen_templates.json  texto dos esqueletos (linhas de código, comentários, mensagens)
 │   ├── migrate.py         conversão de projetos escritos para o EcoSimpy
 │   ├── documents.py, markdown.py, pdf.py, word.py  documentos do modelo: arquivos, equações, imagens, conversão
+│   ├── code_source.py     o código de um modelo importado no lugar de um documento
 │   ├── calibration/       valores, estado estacionário e varredura de parâmetros
 │   ├── workflow.py        os nove passos de um documento a um modelo
 │   ├── revision.py, corrections.py, values.py  mudanças: funções editadas, equações, valores
 │   ├── runner.py          executa uma simulação num subprocesso
 │   ├── results.py         execuções (início, estado, cancelamento) e dados do dashboard
+│   ├── lab.py             JupyterLab da aba Notebook
+│   ├── notebook.py        executa um modelo e lê os resultados em um notebook
+│   ├── notebook_template.json  células do notebook de um projeto novo
 │   └── static/            páginas em JavaScript puro; i18n/ contém as traduções;
 │                          vendor/katex desenha as equações (licença MIT)
 ├── tests/                 python -m unittest discover -s tests -v

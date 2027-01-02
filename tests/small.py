@@ -33,6 +33,8 @@ def read_spec(status='confirmed'):
 def inventory(root):
     """What a document reader would write for the small document."""
     data = documents.scan(root)
+    if 'code' in data:
+        return from_code(data)
     if 'converted' in data or data['main'].endswith('.md'):
         latex = from_converted(root, data)
         return with_pages(data, latex) if 'pdf' in data else latex
@@ -104,6 +106,24 @@ def from_converted(root, data):
             place['format'] = facts['format']
     found['documents'][0].update(format=facts['format'], sha256=facts['source_sha256'])
     return found
+
+
+def from_code(data):
+    """One item for each function of the code of an imported model."""
+    return {'schema_version': '1.0', 'differences': [], 'documents': [{
+        'path': data['main'], 'format': 'code', 'main': True, 'status': 'complete',
+        'sha256': data['read_files'][data['main']]}], 'items': [
+            {'id': f'function_{n}', 'type': 'definition', 'title': f['name'], 'content': f['name'], 'confidence': 'high',
+             'locations': [{'document': data['main'], 'format': 'code', **{k: f[k] for k in (
+                 'file', 'line_start', 'line_end')}}]} for n, f in enumerate(data['code']['functions'], 1)]}
+
+
+def imported(target):
+    """The small model as somebody would import it: code, model and scenarios, no specification."""
+    root = with_code(target)
+    for folder in ('docs', '.ecosimstudio'):
+        shutil.rmtree(root / folder)
+    return root
 
 
 def new(target, tex=True, pdf=None, word=None, markdown=False):

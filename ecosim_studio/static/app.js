@@ -1,6 +1,6 @@
 /* EcoSimStudio - web app (no build step, no dependencies).
  * Tabs: Model (model.json), Scenarios (scenarios.json), Code (skeletons),
- * Execution (runs) and Dashboard (results of one execution).
+ * Execution (runs) and Dashboard (results of one execution). The Notebook tab is in notebook.js.
  */
 (function () {
   'use strict';
@@ -194,6 +194,7 @@
     renderRun();
     await refreshExecutions();
     renderDashboard();
+    if (window.NotebookTab && $('#tab-notebook').classList.contains('active')) window.NotebookTab.load().catch(fail);
     if (window.SpecTab) await window.SpecTab.opened();
     if (offer && S.migration.needed) offerMigration().catch(fail);
   }
@@ -1379,6 +1380,11 @@
       h('div', { class: 'group' }, h('span', { class: 'label', text: say('Scenarios') }), select(S.info.scenarios, c.scenarios, (v) => { c.scenarios = v; })),
       h('button', { class: 'btn primary', type: 'button', text: say('Generate skeleton'), on: { click: generate } }), unsaved));
 
+    if (S.info.code.length) panel.appendChild(h('div', { class: 'card' }, h('h3', { text: say('Specification from this code') }),
+      h('p', { class: 'small', text: say('This model was not made from a document. Claude can read its code and write a specification: economic agents, variables, equations, markets, payments and order of events, each with its place in the code. You check and approve it.') }),
+      h('p', { class: 'muted small', text: say('The specification gets a project of its own, with a copy of the code and of the model and scenario files chosen above. This project is not changed. Nothing is sent to Claude before you agree.') }),
+      h('button', { class: 'btn', type: 'button', id: 'btn-spec-from-code', text: say('Write a specification from this code…'), on: { click: () => specFromCode().catch(fail) } })));
+
     const genList = h('ul', { class: 'file-list' });
     c.files.forEach((f) => genList.appendChild(h('li', { class: c.preview && c.preview.path === f.path && c.preview.generated ? 'active' : '',
       on: { click: (e) => { if (e.target.tagName !== 'INPUT') { c.preview = { ...f, generated: true }; renderCode(); } } } },
@@ -1415,6 +1421,20 @@
         writeCard,
         h('div', { class: 'card' }, h('h3', { text: say('Project code') }), S.info.code.length ? codeList : h('p', { class: 'muted small', text: say('No .py files.') }))),
       preview));
+  }
+
+  /** A new project in which the specification is written from the saved code of this one. */
+  async function specFromCode() {
+    if ((S.model.dirty || S.scen.dirty) && !window.confirm(say('There are unsaved changes. The specification uses the saved files. Continue?'))) return;
+    const taken = new Set([...$('#project-select').options].map((o) => o.value));
+    const base = `${S.project.slice(0, 70)}_spec`;
+    let name = base;
+    for (let n = 2; taken.has(name); n += 1) name = `${base}_${n}`;
+    name = await promptDialog(say('Specification from this code'), say('Name of the new project'), name);
+    if (!name) return;
+    const p = await api('POST', projectUrl('/specification-from-code'), { name, model: S.code.model, scenarios: S.code.scenarios });
+    await loadProjects(p.name);
+    window.Studio.switchTab('document');
   }
 
   async function generate() {
@@ -1577,7 +1597,12 @@
     if (location.hash.slice(1) !== name) history.replaceState(null, '', `#${name}`);  // a reload opens the same tab
     if (name === 'code') renderCode();
     if (name === 'run' && S.project) refreshInfo().then(() => { renderRun(); return refreshExecutions(); }).catch(fail);
-    if (name === 'dashboard') renderDashboard();
+    if (name === 'dashboard') {
+      renderDashboard();
+      // a notebook may have run the model
+      if (S.project && window.NotebookTab && window.NotebookTab.used()) refreshExecutions().then(renderDashboard).catch(fail);
+    }
+    if (name === 'notebook' && window.NotebookTab) window.NotebookTab.load().catch(fail);
     if (['document', 'spec', 'verification'].includes(name) && window.SpecTab && S.project) window.SpecTab.load().catch(fail);
     if (name === 'model') refreshFileTab('model');
     if (name === 'scenarios') refreshFileTab('scen');
@@ -1989,6 +2014,7 @@
         S.scen.dirty = false;
         S.project = null;
         localStorage.removeItem('studio.project');
+        if (window.NotebookTab) window.NotebookTab.forget(name);
         toast(say`Project ${name} deleted`);
         await loadProjects();
       } catch (e) { fail(e); }

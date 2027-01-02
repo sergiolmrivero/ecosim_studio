@@ -140,6 +140,8 @@ class ClaudeSDKClient:
 
     async def intake(self, job, handover):
         data = small.inventory(self.root)
+        if 'skip_function' in FLAGS and not job['findings']:
+            data['items'].pop()
         if 'difference' in FLAGS:
             place = next(p for i in data['items'] if i['id'] == 'firm_inventories'
                          for p in i['locations'] if p['format'] == 'pdf')
@@ -159,7 +161,7 @@ class ClaudeSDKClient:
                                          for d in found['documents']]
         if found['documents'][0]['format'] == 'pdf' and 'lines' not in FLAGS:
             self.on_pages(data, found['documents'][0]['path'])
-        elif found['documents'][0]['format'] in ('docx', 'odt', 'markdown'):
+        elif found['documents'][0]['format'] in ('docx', 'odt', 'markdown', 'code'):
             self.in_text(data, found['documents'][0])
         if found['differences'] and ('unasked' not in FLAGS or job['findings']):
             found['differences'][0]['issue'] = 'inventories_sign'
@@ -188,7 +190,7 @@ class ClaudeSDKClient:
                 self.in_text(v, entry)
         if isinstance(value, dict) and any(p['format'] == 'latex' for p in value.get('locations', [])):
             value['locations'] = [{'document': entry['path'], 'format': entry['format'], 'line_start': 1,
-                                   'file': entry['path'] if entry['format'] == 'markdown' else
+                                   'file': entry['path'] if entry['format'] in ('markdown', 'code') else
                                    'docs/extraction/converted/document.tex'}]
 
     def specification(self):

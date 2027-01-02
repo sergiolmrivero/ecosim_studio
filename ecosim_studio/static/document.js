@@ -42,7 +42,15 @@
   }
 
   // upload ------------------------------------------------------------------
+  /** The files that a specification is written from, if that is the code of an imported model. */
+  function codeCard() {
+    const from = T.flow.code_source;
+    return card(say`Code of the model ${from.project}`,
+      h('p', { text: say`The specification is written from a copy of the code, of ${shortName(from.model)} and of ${shortName(from.scenarios)}. The project ${from.project} is not changed. If its code changes later, start a new specification there.` }),
+      h('details', {}, h('summary', { class: 'small', text: say`Files that are read: ${T.flow.files.length}` }), h('ul', { class: 'small mono' }, T.flow.files.map((f) => h('li', { text: shortName(f) })))));
+  }
   function filesCard() {
+    if (T.flow.code_source) return codeCard();
     const input = h('input', { type: 'file', multiple: true, class: 'visually-hidden', id: 'document-files',
       accept: ACCEPT });
     input.addEventListener('change', () => upload([...input.files]).catch(fail));

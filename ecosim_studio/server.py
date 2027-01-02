@@ -13,10 +13,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import __version__, codegen, migrate, phases, scenario_check, values, workflow, workflow_routes
+from . import __version__, codegen, lab, migrate, phases, scenario_check, values, workflow, workflow_routes
 from .project import ProjectError, is_spec_project
 from .projects import DISTRIBUTIONS, StudioError, Workspace, convert_var_dists, test_distribution
-from .results import Executions
+from .results import Executions, start_checked
 
 STATIC = Path(__file__).resolve().parent / 'static'
 ROUTES = []
@@ -39,6 +39,7 @@ class Studio:
         self.workspace = Workspace(workspace_dir)
         self.executions = Executions(self.workspace)
         self.jobs = workflow_routes.Jobs()
+        self.notebooks = lab.Notebooks(self.workspace)
         self.token = secrets.token_urlsafe(24)  # known only to the page of this server
 
 
@@ -83,6 +84,7 @@ def delete_project(studio, q, body, project):
     folder = next((p['path'] for p in studio.workspace.list_projects() if p['name'] == project), None)
     if folder and workflow.lock_of(folder):
         raise StudioError('Wait until the current work in this project has ended, or cancel it')
+    studio.notebooks.stop(project)
     result = studio.workspace.delete_project(project)
     if body.get('executions', True):
         studio.workspace.delete_executions(project)
@@ -99,6 +101,7 @@ def export_project(studio, q, body, project):
 
 @route('DELETE', '/api/projects/<project>/link')
 def remove_link(studio, q, body, project):
+    studio.notebooks.stop(project)
     studio.workspace.remove_link(project)
     return {'ok': True}
 
@@ -278,17 +281,8 @@ def start_execution(studio, q, body, project):
         seed = int(body.get('seed', 42))
     except (TypeError, ValueError):
         raise StudioError('The seed must be a whole number')
-    problem = migrate.run_problem(p.path)
-    if problem:
-        raise StudioError(problem)
-    options = None
-    if is_spec_project(p.path):  # generated code: checked, permitted and limited
-        from .tools import MEMORY_GB, Toolbox
-        Toolbox(p.path).run_obstacles()
-        options = {'memory_limit': MEMORY_GB}
-    exec_id = studio.executions.start(p, body.get('model_file', 'model.json'),
-                                      body.get('scenarios_file', 'scenarios.json'),
-                                      seed, body.get('label', ''), options)
+    exec_id = start_checked(studio.executions, p, body.get('model_file', 'model.json'),
+                            body.get('scenarios_file', 'scenarios.json'), seed, body.get('label', ''))
     return studio.executions.status(project, exec_id)
 
 
@@ -365,6 +359,23 @@ def execution_csv(studio, q, body, project, exec_id):
     return 'text/csv; charset=utf-8', text.encode('utf-8'), name
 
 
+# ----------------------------------------------------------------------
+# notebook (the answer has the token of JupyterLab: only for the page of this server)
+# ----------------------------------------------------------------------
+
+@route('POST', '/api/projects/<project>/notebook')
+def open_notebook(studio, q, body, project):
+    return studio.notebooks.open(project)
+
+
+@route('DELETE', '/api/projects/<project>/notebook')
+def stop_notebook(studio, q, body, project):
+    studio.workspace.project(project)
+    studio.notebooks.stop(project)
+    return {'ok': True}
+
+
+PROTECTED = (open_notebook, stop_notebook)
 workflow_routes.register(route)
 
 
@@ -473,7 +484,7 @@ def make_handler(studio):
             for route_method, regex, func in ROUTES:
                 match = regex.match(url.path)
                 if match and route_method == method:
-                    if func.__module__ == workflow_routes.__name__ and not secrets.compare_digest(
+                    if (func.__module__ == workflow_routes.__name__ or func in PROTECTED) and not secrets.compare_digest(
                             self.headers.get('X-Studio-Token') or query.get('token', ''), studio.token):
                         return self._json(403, {'error': 'Reload the page of EcoSimStudio'})
                     try:
@@ -516,8 +527,9 @@ def make_handler(studio):
 
 def serve(workspace_dir, host='127.0.0.1', port=8765):
     studio = Studio(workspace_dir)
-    studio.jobs.access.local = host in ('127.0.0.1', 'localhost', '::1')
+    studio.jobs.access.local = studio.notebooks.local = host in ('127.0.0.1', 'localhost', '::1')
     httpd = ThreadingHTTPServer((host, port), make_handler(studio))
+    studio.notebooks.studio_port = httpd.server_port
     print(f'EcoSimStudio at http://{host}:{port}  (workspace: {studio.workspace.root})')
     print('Press Ctrl+C to stop.')
     try:
@@ -526,5 +538,6 @@ def serve(workspace_dir, host='127.0.0.1', port=8765):
         pass
     finally:
         studio.jobs.stop_all()
+        studio.notebooks.stop_all()
         httpd.server_close()
     return studio

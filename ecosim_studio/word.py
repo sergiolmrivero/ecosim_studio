@@ -18,7 +18,7 @@ from pathlib import Path, PurePosixPath
 from .project import ProjectError, digest, write_text
 
 FORMATS = {'.docx': 'docx', '.odt': 'odt'}
-NAMES = {'markdown': 'Markdown', 'docx': 'Word', 'odt': 'ODT', 'latex': 'LaTeX', 'pdf': 'PDF'}
+NAMES = {'markdown': 'Markdown', 'docx': 'Word', 'odt': 'ODT', 'latex': 'LaTeX', 'pdf': 'PDF', 'code': 'Code'}
 FOLDER = 'docs/extraction/converted'
 CONVERTED = f'{FOLDER}/document.tex'
 PICTURES = {'.png', '.jpg', '.jpeg', '.svg'}

@@ -7,7 +7,7 @@ from pathlib import Path
 from .project import SPEC, ProjectError, read_json
 
 NAMES = ('check', 'run', 'calibrate', 'stage', 'status', 'decide', 'confirm', 'approve', 'allow',
-         'conflicts', 'resolve', 'claude-setup', 'mcp', 'hook')
+         'conflicts', 'resolve', 'from-code', 'claude-setup', 'mcp', 'hook')
 
 
 def show(findings, technical=False):
@@ -73,6 +73,10 @@ def _parser():
     p.add_argument('function', help='as shown by "conflicts", e.g. "agents/firm.py: Firm.plans"')
     p.add_argument('choice', choices=['keep', 'new'])
     p.add_argument('--name', required=True)
+    p = add('from-code', 'start a specification from the code of an imported model')
+    p.add_argument('target', help='folder of the new project; the model itself is not changed')
+    p.add_argument('--model', help='model file; default: the first one')
+    p.add_argument('--scenarios', help='scenarios file; default: the first one')
     p = add('claude-setup', 'prepare the project for Claude Code alone')
     p.add_argument('--yes', action='store_true', help='write without asking')
     p.add_argument('--replace', action='store_true', help='also replace changed files (with backup)')
@@ -95,6 +99,16 @@ def main(argv, find_project):
         print(f'Error ({error.code}): {error}', file=sys.stderr)
         show(error.findings)
         return 1
+
+
+def _from_code(root, args):
+    from . import code_source
+    from .projects import Project
+    target = Path(args.target).expanduser().resolve()
+    code_source.create(Project(root.name, root), target, args.model, args.scenarios)
+    print(f'{target} is ready. Next: ecosimstudio allow {target} consent --name "Your name", then '
+          f'ecosimstudio stage {target} intake --claude')
+    return 0
 
 
 def _check(root, args):
