@@ -76,8 +76,9 @@ class Helper(Notebook):
     def test_interrupting_stops_the_run(self):
         short(self.project, 1, 200000)
         model = self.model()
-        with mock.patch('ecosim_studio.notebook.time.sleep', side_effect=KeyboardInterrupt), \
-                self.assertRaises(KeyboardInterrupt):
+        # only the time of this module: before Python 3.15, waiting for a process to end calls time.sleep too
+        interrupted = mock.Mock(sleep=mock.Mock(side_effect=KeyboardInterrupt))
+        with mock.patch('ecosim_studio.notebook.time', interrupted), self.assertRaises(KeyboardInterrupt):
             quiet(model.run)
         self.assertEqual([e['state'] for e in self.call('GET', '/api/projects/Demo/executions')['executions']],
                          ['cancelled'])
